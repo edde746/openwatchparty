@@ -201,4 +201,4 @@ The `privacy` and `state_tokens` scenarios check the log and state parts of this
 - Tests defend observable behaviour. Keep code small and boring.
 - `examples/web/app.js` stays under 200 lines.
 - No license headers.
-- Write as [CONTRIBUTING.md](CONTRIBUTING.md#writing) describes: readable, structured prose, not compressed notes. Also: present tense, one line per paragraph or list item, no real app named, and no hardcoded deployment facts (the public relays are whatever https://openwatch.party/relays.json lists).
+- Write as [CONTRIBUTING.md](CONTRIBUTING.md#writing) describes: readable, structured prose, not compressed notes. Also: present tense, one line per paragraph or list item, no real app named outside the list in `website/src/apps.md`, and no hardcoded deployment facts (the public relays are whatever https://openwatch.party/relays.json lists).

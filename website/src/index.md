@@ -17,6 +17,8 @@ features:
   - icon: room
     title: One room, any app
     details: Share the 6-character code, such as <code>K7M-Q2X</code>, and everyone joins the same room.
+    link: /apps
+    linkText: Find an app
   - icon: copy
     title: Your own copy
     details: The room names a title, not a file. The protocol forbids anything in the room that locates or fetches media, and the relay never fetches media.

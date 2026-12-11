@@ -17,6 +17,7 @@ Your app supplies two pieces of code:
 
 | You are | Start here |
 |---|---|
+| Looking for an app to watch with | The [apps that speak Open Watch Party](https://openwatch.party/apps). |
 | An app developer | The [integration guide](docs/integration.md), then the SDK for your language: [TypeScript](sdk/typescript/README.md), [Dart](sdk/dart/README.md), [Kotlin](sdk/kotlin/README.md) or [Swift](sdk/swift/README.md). The [web example](examples/web/README.md) is a complete page, and [`owp-peer`](conformance/peer/README.md) is a scripted participant for testing your app. |
 | A relay operator | The [relay guide](relay/README.md) and its [self-hosting](relay/README.md#self-hosting) section. |
 | Implementing OWP in another language | The protocol in [SPEC.md](spec/SPEC.md), client behaviour in [SDK.md](spec/SDK.md), the [test tables](conformance/vectors/README.md) and the [relay suite](conformance/relay/README.md). |

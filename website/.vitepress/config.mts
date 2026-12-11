@@ -33,6 +33,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
   { text: 'Policies', items: items('Policies') },
 ]
 
+const apps = { text: 'Apps', link: '/apps' }
 const developers = { text: 'Developers', link: '/developers' }
 const protocol = { text: 'Protocol', link: '/docs/protocol' }
 const selfHosting = { text: 'Self-hosting', link: '/relay#self-hosting', activeMatch: '^/relay' }
@@ -111,6 +112,7 @@ export default defineConfig({
   },
   themeConfig: {
     nav: [
+      apps,
       developers,
       protocol,
       { text: 'SDKs', items: sdks, activeMatch: '^/sdk/' },
@@ -128,7 +130,7 @@ export default defineConfig({
     search: { provider: 'local' },
     footer: {
       message: [
-        ...[developers, protocol, selfHosting].map((item) => `<a href="${item.link}">${item.text}</a>`),
+        ...[apps, developers, protocol, selfHosting].map((item) => `<a href="${item.link}">${item.text}</a>`),
         ...policies.map((doc) => `<a href="/${doc.route}">${label(doc)}</a>`),
         `<a href="${repoUrl}">GitHub</a>`,
       ].join(' · '),
