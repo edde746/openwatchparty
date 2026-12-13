@@ -141,6 +141,11 @@ final class WatchParty<T> {
   var _appliedRate = 1.0;
   var _nudging = false;
   int? _lastSeekAt;
+
+  /// How long the last SDK seek on this adapter took (SDK.md §11.1).
+  int? _seekTookMs;
+  var _catchingUp = false;
+  var _catchUps = 0;
   var _stepWanted = false;
   Timer? _playTimer;
 
@@ -910,8 +915,9 @@ final class WatchParty<T> {
     } else {
       if (previous != null) _release(previous);
       _unbind();
-      // The seek cooldown belongs to the adapter: only another one starts without it (SDK.md §11.2).
+      // The seek cooldown and duration belong to the adapter: only another one starts without them (SDK.md §11.2).
       _lastSeekAt = null;
+      _seekTookMs = null;
       lane = _lanes[player] ??= _Lane(player);
       if (_released.remove(lane)) _settleReleased();
     }
@@ -980,6 +986,7 @@ final class WatchParty<T> {
     _bound = true;
     _binding++;
     _nudging = false;
+    _endCatchUp();
     _appliedRate = 1.0;
     final room = _room;
     if (room != null && lane.adapter.canSetRate) {
@@ -994,8 +1001,25 @@ final class WatchParty<T> {
     _bound = false;
     _blocked = false;
     _nudging = false;
+    _endCatchUp();
     _playTimer?.cancel();
     _playTimer = null;
+  }
+
+  void _endCatchUp() {
+    _catchingUp = false;
+    _catchUps = 0;
+  }
+
+  /// Queues an SDK seek and times it (SDK.md §11.1): a seek that returns while no later SDK seek was issued, on the
+  /// attached adapter, sets the seek duration.
+  void _seekCommand(_Lane lane, int positionMs) {
+    final at = _nowMs();
+    _lastSeekAt = at;
+    _command(lane, (p) async {
+      await p.seek(positionMs);
+      if (identical(lane, _attached?.lane) && _lastSeekAt == at) _seekTookMs = _nowMs() - at;
+    }, seek: true);
   }
 
   /// The pause of a new epoch of other media or none (SDK.md §9.1), queued behind the attached adapter's commands.
@@ -1055,7 +1079,10 @@ final class WatchParty<T> {
         // Ignored: the adapter reports its own failures.
       } finally {
         lane.pending--;
-        if (seek) lane.seeks--;
+        if (seek) {
+          lane.seeks--;
+          lane.seeked = true;
+        }
         if (lane.pending == 0) _laneIdle(lane);
       }
     });
@@ -1064,8 +1091,11 @@ final class WatchParty<T> {
   /// [lane] ran its last command: the attached adapter takes the step requested meanwhile, and a released one stops
   /// holding [detachPlayer] and [close].
   void _laneIdle(_Lane lane) {
+    final seeked = lane.seeked;
+    lane.seeked = false;
     if (identical(lane, _attached?.lane)) {
-      if (_stepWanted) {
+      // A finished seek steps at once, so a catch-up starts on time (SDK.md §11.1).
+      if (_stepWanted || seeked) {
         _stepWanted = false;
         _step();
       }
@@ -1118,8 +1148,13 @@ final class WatchParty<T> {
       ),
       nudging: _nudging,
       sinceSeekMs: lastSeekAt == null ? null : now - lastSeekAt,
+      seekTookMs: _seekTookMs,
+      catchingUp: _catchingUp,
+      catchUps: _catchUps,
     );
     _nudging = result.nudging;
+    _catchingUp = result.catchingUp;
+    _catchUps = result.catchUps;
     _playTimer?.cancel();
     _playTimer = null;
     final playIn = result.playInMs;
@@ -1140,8 +1175,7 @@ final class WatchParty<T> {
           _appliedRate = rate;
           _command(lane, (p) => p.setRate(rate));
         case SeekAction(:final positionMs):
-          _lastSeekAt = now;
-          _command(lane, (p) => p.seek(positionMs), seek: true);
+          _seekCommand(lane, positionMs);
       }
     }
   }
@@ -1166,7 +1200,8 @@ final class WatchParty<T> {
     final lane = _attached?.lane;
     if (!_bound || lane == null) return PlayerState.loading;
     final adapter = lane.adapter;
-    if (!adapter.firstFrameShown || lane.seeks > 0) return PlayerState.loading;
+    // A catch-up lasts until the player starts (SDK.md §10.2).
+    if (!adapter.firstFrameShown || lane.seeks > 0 || _catchingUp) return PlayerState.loading;
     final room = _room!;
     final relayNow = _clock?.relayTimeAt(_nowMs());
     if (room.phase == Phase.playing && relayNow == null) return PlayerState.loading;
@@ -1253,6 +1288,7 @@ final class WatchParty<T> {
       throw const PartyException(ErrorCode.invalidMessage, 'offsetMs must be between -604800000 and 604800000');
     }
     _offsetMs = offsetMs;
+    _endCatchUp();
     _step();
     _refresh();
   }
@@ -1301,8 +1337,8 @@ final class WatchParty<T> {
     final roomMs = _roomPositionOf(positionMs);
     final lane = _bound ? _attached?.lane : null;
     if (lane != null) {
-      _lastSeekAt = _nowMs();
-      _command(lane, (p) => p.seek(positionMs), seek: true);
+      _endCatchUp();
+      _seekCommand(lane, positionMs);
     }
     _send({'type': 'seek', 'positionMs': roomMs});
     _hold('seek');
@@ -1546,7 +1582,9 @@ final class WatchParty<T> {
     _bound = false;
     _blocked = false;
     _nudging = false;
+    _endCatchUp();
     _lastSeekAt = null;
+    _seekTookMs = null;
     _stepWanted = false;
     _lastStatus = null;
     _lastStatusAt = null;
@@ -1657,6 +1695,9 @@ final class _Lane {
   /// Commands queued or running, and the seeks among them.
   var pending = 0;
   var seeks = 0;
+
+  /// A seek ran since the lane was last idle.
+  var seeked = false;
 }
 
 /// One `create` or `join` under way, so [WatchParty.leave] can cancel it (SDK.md §7.2).

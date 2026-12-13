@@ -89,7 +89,10 @@ import Testing
                 seekAccuracyMs: player["seekAccuracyMs"]?.int ?? 0,
                 appliedRate: try #require(player["rate"]?.number),
                 nudging: try bool(c.input["nudging"]),
-                sinceSeekMs: c.input["sinceSeekMs"]?.int
+                sinceSeekMs: c.input["sinceSeekMs"]?.int,
+                seekTookMs: c.input["seekTookMs"]?.int,
+                catchingUp: try bool(c.input["catchingUp"]),
+                catchUps: try #require(c.input["catchUps"]?.int)
             ))
             let actions = out.actions.map { action -> String in
                 switch action {
@@ -109,6 +112,8 @@ import Testing
             #expect(actions == expected, label)
             #expect(out.nudging == c.expect["nudging"]?.bool, label)
             #expect(out.playInMs == c.expect["playInMs"]?.int, label)
+            #expect(out.catchingUp == c.expect["catchingUp"]?.bool, label)
+            #expect(out.catchUps == c.expect["catchUps"]?.int, label)
         }
     }
 

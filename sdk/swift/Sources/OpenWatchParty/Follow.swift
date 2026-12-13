@@ -48,6 +48,11 @@ struct StepInput {
     var nudging: Bool
     /// Nil when the SDK never seeked on this adapter.
     var sinceSeekMs: Int64?
+    /// How long the last SDK seek on this adapter took (SDK.md §11.1); nil when none finished.
+    var seekTookMs: Int64?
+    /// The catch-up state the previous step returned.
+    var catchingUp: Bool
+    var catchUps: Int64
 }
 
 enum StepAction: Equatable {
@@ -63,13 +68,19 @@ struct StepOutput {
     var nudging: Bool
     /// The play timer: run a step again in this many ms.
     var playInMs: Int64?
+    /// A catch-up is under way: its seek is issued, or the player waits ahead for the room.
+    var catchingUp = false
+    /// The catch-up seeks in a row that haven't brought the player within the seek threshold.
+    var catchUps: Int64 = 0
 }
 
 /// One reconciliation step (SDK.md §11.2).
 func reconcile(_ input: StepInput) -> StepOutput {
     var actions: [StepAction] = []
     if input.phase == .idle { return StepOutput(actions: actions, nudging: false, playInMs: nil) }
-    let cooled = input.sinceSeekMs.map { $0 >= Owp.seekCooldownMs } ?? true
+    let took = input.seekTookMs ?? 0
+    let lead = min(Owp.seekLeadMaxMs, took + max(Owp.seekLeadMs, took / 4))
+    let cooled = input.sinceSeekMs.map { $0 >= seekCooldown(catchUps: input.catchUps, took: took) } ?? true
     let end = input.playerDurationMs.flatMap { $0 > 0 ? max(0, $0 - Owp.endMarginMs) : nil }
     func clamp(_ x: Int64) -> Int64 {
         let low = max(0, x)
@@ -110,22 +121,51 @@ func reconcile(_ input: StepInput) -> StepOutput {
         setRate(input.rate)
         return StepOutput(actions: actions, nudging: false, playInMs: nil)
     }
-    if input.buffering { return StepOutput(actions: actions, nudging: nudging, playInMs: nil) }
-
     let drift = input.playerPositionMs - target
+    // A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+    if input.catchingUp && input.paused && drift > 0 && input.playerPositionMs <= input.durationMs + input.offsetMs {
+        let wait = Int64((Double(drift) / input.rate).rounded(.up))
+        if wait <= Owp.seekLeadMaxMs {
+            setRate(input.rate)
+            return StepOutput(
+                actions: actions, nudging: false, playInMs: wait, catchingUp: true, catchUps: input.catchUps
+            )
+        }
+    }
+    if input.buffering {
+        return StepOutput(actions: actions, nudging: nudging, playInMs: nil, catchUps: input.catchUps)
+    }
+
     let size = abs(drift)
-    var seek = false
+    var far = false
     if input.canSetRate {
         if size > max(Owp.seekMs, input.seekAccuracyMs) {
             nudging = false
-            seek = cooled
+            far = true
         } else if nudging {
             nudging = size >= Owp.nudgeExitMs
         } else if size > Owp.deadbandMs {
             nudging = true
         }
     } else if size > max(Owp.seekOnlyMs, input.seekAccuracyMs) {
-        seek = cooled
+        far = true
+    }
+    if far && cooled {
+        // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait
+        // there paused. At the end margin there is nothing to wait for: play from there.
+        let roomThen = roomPosition(
+            phase: input.phase, positionMs: input.positionMs, atMs: input.atMs, rate: input.rate,
+            durationMs: input.durationMs, t: input.nowMs + lead
+        )
+        let landing = clamp(roomThen + input.offsetMs)
+        let atEnd = landing == end
+        if !input.paused && !atEnd { actions.append(.pause) }
+        setRate(input.rate)
+        actions.append(.seek(landing))
+        if input.paused && atEnd { actions.append(.play) }
+        return StepOutput(
+            actions: actions, nudging: false, playInMs: nil, catchingUp: !atEnd, catchUps: input.catchUps + 1
+        )
     }
     let want: Double
     if nudging {
@@ -135,9 +175,21 @@ func reconcile(_ input: StepInput) -> StepOutput {
         want = input.rate
     }
     setRate(want)
-    if seek { actions.append(.seek(clamp(target + Owp.seekLeadMs))) }
     if input.paused { actions.append(.play) }
-    return StepOutput(actions: actions, nudging: nudging, playInMs: nil)
+    return StepOutput(actions: actions, nudging: nudging, playInMs: nil, catchUps: far ? input.catchUps : 0)
+}
+
+/// The seek cooldown (SDK.md §11.2): 2000 ms from the last seek's start, or after `Owp.catchUpRetries` catch-ups in a
+/// row, a backoff from its end that doubles with each further catch-up.
+private func seekCooldown(catchUps: Int64, took: Int64) -> Int64 {
+    if catchUps < Owp.catchUpRetries { return Owp.seekCooldownMs }
+    var backoff = Owp.catchUpBackoffMs
+    var i = Owp.catchUpRetries
+    while i < catchUps && backoff < Owp.catchUpBackoffMaxMs {
+        backoff *= 2
+        i += 1
+    }
+    return took + min(backoff, Owp.catchUpBackoffMaxMs)
 }
 
 /// Rates as sent to the adapter: rounded to 6 decimals, halves away from zero, so 1.25 × 0.96 is 1.2.

@@ -93,11 +93,11 @@ func TestReconcileBands(t *testing.T) {
 		{350, false, true, "", false},
 		{351, false, true, "setRate ", true},
 		{2000, false, true, "setRate ", true},
-		{2001, false, true, "seek ", false},
+		{2001, false, true, "pause seek ", false},
 		{150, true, true, "", true},
 		{149, true, true, "setRate ", false},
 		{1000, false, false, "", false},
-		{1001, false, false, "seek ", false},
+		{1001, false, false, "pause seek ", false},
 	} {
 		got := do(c.drift, c.nudging, c.canRate)
 		if kinds(got) != c.wantActions || got.Nudging != c.wantNudgingAfter {
@@ -115,6 +115,57 @@ func TestReconcileBands(t *testing.T) {
 	held.Player.PositionMs = 100501
 	if got := Reconcile(held); kinds(got) != "seek " {
 		t.Errorf("held 501 ms off: %v", got.Actions)
+	}
+}
+
+// A catch-up seek leads by the last seek's duration plus max(250, a quarter of it), at most 10000 ms, and the paused
+// player then waits ceil(drift / rate) ms for the room; after three catch-ups in a row the cooldown is the last seek's
+// duration plus 5000 ms, doubling to at most 30000 ms.
+func TestReconcileCatchUp(t *testing.T) {
+	in := func(drift int64, took *int64) ReconcileIn {
+		return ReconcileIn{
+			Room: Room{"playing", 0, 0, 1}, DurationMs: 1e7, ServerNowMs: 100000, SeekTookMs: took,
+			Player: Player{PositionMs: 100000 + drift, CanSetRate: false, Rate: 1},
+		}
+	}
+	seekTo := func(o ReconcileOut) int64 {
+		for _, a := range o.Actions {
+			if a.Do == "seek" {
+				return *a.PositionMs
+			}
+		}
+		return -1
+	}
+	for _, c := range []struct {
+		took *int64
+		want int64
+	}{
+		{nil, 100250}, {new(int64(0)), 100250}, {new(int64(1003)), 101253}, {new(int64(1004)), 101255},
+		{new(int64(2000)), 102500}, {new(int64(8000)), 110000}, {new(int64(9000)), 110000},
+	} {
+		got := Reconcile(in(-5000, c.took))
+		if seekTo(got) != c.want || !got.CatchingUp || got.CatchUps != 1 || len(got.Actions) != 2 {
+			t.Errorf("took %v: %+v", c.took, got)
+		}
+	}
+	wait := in(625, nil)
+	wait.Player.Paused, wait.CatchingUp, wait.CatchUps = true, true, 1
+	wait.Room.Rate, wait.ServerNowMs = 0.5, 200000
+	if got := Reconcile(wait); len(got.Actions) != 0 || got.PlayInMs == nil || *got.PlayInMs != 1250 || !got.CatchingUp {
+		t.Errorf("wait at rate 0.5: %+v", got)
+	}
+	for _, c := range []struct {
+		catchUps, since int64
+		seek            bool
+	}{
+		{2, 2000, true}, {3, 6999, false}, {3, 7000, true}, {4, 11999, false}, {4, 12000, true},
+		{6, 31999, false}, {6, 32000, true}, {60, 32000, true},
+	} {
+		backoff := in(-5000, new(int64(2000)))
+		backoff.CatchUps, backoff.SinceSeekMs = c.catchUps, new(c.since)
+		if got := Reconcile(backoff); (seekTo(got) >= 0) != c.seek {
+			t.Errorf("catchUps %d since %d: %+v", c.catchUps, c.since, got)
+		}
 	}
 }
 

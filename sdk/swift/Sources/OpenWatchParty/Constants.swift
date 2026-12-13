@@ -51,7 +51,11 @@ enum Owp {
     static let seekOnlyMs: Int64 = 1000
     static let heldSeekMs: Int64 = 500
     static let seekLeadMs: Int64 = 250
+    static let seekLeadMaxMs: Int64 = 10000
     static let seekCooldownMs: Int64 = 2000
+    static let catchUpRetries: Int64 = 3
+    static let catchUpBackoffMs: Int64 = 5000
+    static let catchUpBackoffMaxMs: Int64 = 30000
     static let endMarginMs: Int64 = 1000
     static let rateEpsilon = 0.001
     static let commandHoldMs: Int64 = 2000

@@ -376,18 +376,18 @@ func playingRoom(control string) snap {
 }
 
 // guestFollowing joins playingRoom with player p1 attached before the match, as an app that opens state.choice
-// would. The resolver's one candidate is 500 ms longer than Heat: matched, the adapter binds (SDK.md §9.5, §10.2),
-// the bind's setRate runs first, then the step seeks 250 ms ahead of the room and plays (§11.1, §11.2). The status
-// waits for the 250 ms spacing after joined's and goes out with the values of that moment (§10.3). It ends at local
-// 250 with p1 at 610500 playing and the room at 610250. playThrows makes p1 refuse to play.
+// would, at the room's position. The resolver's one candidate is 500 ms longer than Heat: matched, the adapter binds
+// (SDK.md §9.5, §10.2), the bind's setRate runs first, then the step plays, in sync (§11.1, §11.2). The status waits
+// for the 250 ms spacing after joined's and goes out with the values of that moment (§10.3). It ends at local 250
+// with p1 at 610250 playing, as the room. playThrows makes p1 refuse to play.
 func (t *trace) guestFollowing(control string, playThrows bool) snap {
 	room := playingRoom(control)
 	t.guestJoined(trCode, room, heat())
-	t.do(player("p1", "positionMs", 0, "paused", true, "durationMs", heatMs+500, "canSetRate", true,
+	t.do(player("p1", "positionMs", 610_000, "paused", true, "durationMs", heatMs+500, "canSetRate", true,
 		"playThrows", playThrows), out{})
 	t.do(call("attachPlayer", "player", "p1", "ref", "heat-a"), out{})
 	res := out{
-		Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "seek", "positionMs", 610_250), cmd("p1", "play")),
+		Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "play")),
 		State: state("match", matchOf("matched", 500), "choice", choice("heat-a", "heat-a"),
 			"candidates", objs(ranked("heat-a", 500))),
 	}
@@ -476,11 +476,11 @@ func partyTable() Table {
 		add(tr)
 	}
 
-	// SDK.md §10.2, §11.1, §11.2: an adapter attached before the match binds when the choice is published; the step
-	// seeks to the room position + 250 and plays; drift 600 ms after playerChanged() nudges at 0.96; the nudge ends
-	// with the room's rate once the drift is under 150 ms (at local 12000: 140 ms).
+	// SDK.md §10.2, §11.1, §11.2: an adapter attached before the match binds when the choice is published and plays;
+	// drift 600 ms after playerChanged() nudges at 0.96; the nudge ends with the room's rate once the drift is under
+	// 150 ms (at local 12000: 140 ms).
 	{
-		tr := newTrace("guest: binds on the match, seeks with the lead and plays, nudges at 0.96 until under 150 ms", setup())
+		tr := newTrace("guest: binds on the match and plays, nudges at 0.96 until under 150 ms", setup())
 		tr.guestFollowing("host", false)
 		tr.do(advance(250), out{State: state("roomPositionMs", 610_500)})
 		tr.do(player("p1", "positionMs", 611_100), out{})
@@ -498,13 +498,13 @@ func partyTable() Table {
 		room := tr.guestFollowing("everyone", false)
 		tr.do(call("pause"), out{
 			Command: objs(cmd("p1", "pause")),
-			Send:    objs(o("type", "pause", "positionMs", 610_500)),
+			Send:    objs(o("type", "pause", "positionMs", 610_250)),
 		})
 		tr.do(advance(250), out{})
 		room.Rev = 8
 		room = room.withPeer(1, ann.reported("ready", matchOf("matched", 500)))
 		tr.do(recv(room.msg()), out{State: state("room", 8)})
-		room.Rev, room.Phase, room.PositionMs = 9, "paused", 610_500
+		room.Rev, room.Phase, room.PositionMs = 9, "paused", 610_250
 		tr.do(recv(room.acted("pause", "ann").msg()), out{
 			Event: objs(evAction("pause", "ann", true, 9)),
 			State: state("room", 9, "player", "ready"),
@@ -514,19 +514,20 @@ func partyTable() Table {
 	}
 
 	// SDK.md §10.2 rule 8, §11.2, §15: a step's play that throws while the adapter reads paused blocks the player:
-	// loading, and PlayBlocked once; the next step plays again without another event; the adapter reading not paused
-	// unblocks it, so the next tick reports ready.
+	// loading, and PlayBlocked once; the next step, 500 ms behind the room, nudges and plays again without another
+	// event; the adapter reading not paused unblocks it, so the next tick reports ready.
 	{
 		tr := newTrace("a refused play reports loading and emits PlayBlocked once; reading not paused makes it ready", setup())
 		tr.guestFollowing("host", true)
-		tr.do(advance(250), out{Command: objs(cmd("p1", "play"))})
+		tr.do(advance(250), out{Command: objs(cmd("p1", "setRate", "rate", 1.04), cmd("p1", "play"))})
 		tr.do(player("p1", "paused", false, "playThrows", false), out{})
 		tr.do(advance(500), out{Send: objs(tr.status(2, "ready", matchOf("matched", 500)))})
 		add(tr)
 	}
 
-	// SDK.md §10.2 rule 5, §10.3, §11.1: a seek the SDK issued makes the player loading while it runs; a step
-	// requested meanwhile, by playerChanged() or the tick, waits for the lane and runs once when the seek finishes.
+	// SDK.md §10.2 rule 5, §10.3, §11.1, §11.2: a catch-up's pause and the seek queued behind it make the player
+	// loading while they run; a step requested meanwhile, by playerChanged() or the tick, waits for the lane, and the
+	// lane runs one step when it empties: the seek landed 250 ms behind the room, within the deadband, so it plays.
 	{
 		tr := newTrace("a step requested while a command runs happens when it finishes, not at the next tick", setup())
 		tr.guestFollowing("host", false)
@@ -534,15 +535,14 @@ func partyTable() Table {
 		tr.do(hold("p1"), out{})
 		tr.do(player("p1", "positionMs", 618_000), out{})
 		tr.do(call("playerChanged"), out{
-			Command: objs(cmd("p1", "seek", "positionMs", 612_500)),
+			Command: objs(cmd("p1", "pause")),
 			Send:    objs(tr.status(2, "loading", matchOf("matched", 500))),
 			State:   state("player", "loading"),
 		})
-		tr.do(player("p1", "paused", true), out{})
 		tr.do(call("playerChanged"), out{})
 		tr.do(advance(500), out{})
 		tr.do(finish("p1"), out{
-			Command: objs(cmd("p1", "play")),
+			Command: objs(cmd("p1", "seek", "positionMs", 612_500), cmd("p1", "play")),
 			Send:    objs(tr.status(2, "ready", matchOf("matched", 500))),
 			State:   state("player", "ready"),
 		})

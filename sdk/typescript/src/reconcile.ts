@@ -25,6 +25,11 @@ export interface StepInput {
   nudging: boolean;
   /** Time since the SDK last issued a seek on this player; null when it never did. */
   sinceSeekMs: number | null;
+  /** How long the last SDK seek on this player took; null when none finished (SDK.md §11.1). */
+  seekTookMs: number | null;
+  /** The catch-up state the previous step returned. */
+  catchingUp: boolean;
+  catchUps: number;
 }
 
 export type StepAction =
@@ -39,6 +44,10 @@ export interface StepResult {
   nudging: boolean;
   /** When set, run a step again after this many ms (the play timer). */
   playInMs: number | null;
+  /** A catch-up is under way: its seek is issued, or the player waits ahead for the room. */
+  catchingUp: boolean;
+  /** The catch-up seeks in a row that haven't brought the player within the seek threshold. */
+  catchUps: number;
 }
 
 const DEADBAND_MS = 350;
@@ -47,7 +56,11 @@ const SEEK_MS = 2000;
 const SEEK_ONLY_MS = 1000;
 const NUDGE = 0.04;
 const SEEK_LEAD_MS = 250;
+const SEEK_LEAD_MAX_MS = 10000;
 const SEEK_COOLDOWN_MS = 2000;
+const CATCH_UP_RETRIES = 3;
+const CATCH_UP_BACKOFF_MS = 5000;
+const CATCH_UP_BACKOFF_MAX_MS = 30000;
 const HELD_SEEK_MS = 500;
 const END_MARGIN_MS = 1000;
 const RATE_EPSILON = 0.001;
@@ -78,14 +91,19 @@ export function holdPoint(
   return { holdAtMs: clampLocal(anchor, playerDurationMs), playInMs };
 }
 
-/** One reconciliation step (SDK.md §11.2). Pure: the caller runs the actions and keeps `nudging`. */
+/**
+ * One reconciliation step (SDK.md §11.2). Pure: the caller runs the actions and keeps `nudging` and the catch-up
+ * state.
+ */
 export function reconcile(input: StepInput): StepResult {
-  const out: StepResult = { actions: [], nudging: false, playInMs: null };
+  const out: StepResult = { actions: [], nudging: false, playInMs: null, catchingUp: false, catchUps: 0 };
   const { room, player } = input;
   if (room.phase === "idle") return out;
   const rate = room.rate;
   const accuracy = player.seekAccuracyMs;
-  const cooled = input.sinceSeekMs === null || input.sinceSeekMs >= SEEK_COOLDOWN_MS;
+  const took = input.seekTookMs ?? 0;
+  const lead = Math.min(SEEK_LEAD_MAX_MS, took + Math.max(SEEK_LEAD_MS, Math.floor(took / 4)));
+  const cooled = input.sinceSeekMs === null || input.sinceSeekMs >= cooldown(input.catchUps, took);
   const setRate = (want: number) => {
     if (player.canSetRate && Math.abs(player.rate - want) > RATE_EPSILON) {
       out.actions.push({ do: "setRate", rate: Math.round(want * 1e6) / 1e6 });
@@ -110,30 +128,67 @@ export function reconcile(input: StepInput): StepResult {
     setRate(rate);
     return out;
   }
+  const drift = player.positionMs - target;
+  // A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+  if (input.catchingUp && player.paused && drift > 0 && player.positionMs <= input.durationMs + input.offsetMs) {
+    const wait = Math.ceil(drift / rate);
+    if (wait <= SEEK_LEAD_MAX_MS) {
+      setRate(rate);
+      out.playInMs = wait;
+      out.catchingUp = true;
+      out.catchUps = input.catchUps;
+      return out;
+    }
+  }
+  out.catchUps = input.catchUps;
   if (player.buffering) {
     out.nudging = nudging;
     return out;
   }
-  const drift = player.positionMs - target;
   const size = Math.abs(drift);
-  let seek = false;
+  let far = false;
   if (player.canSetRate) {
     if (size > seekThreshold(SEEK_MS, accuracy)) {
       nudging = false;
-      seek = cooled;
+      far = true;
     } else if (nudging) {
       nudging = size >= NUDGE_EXIT_MS;
     } else if (size > DEADBAND_MS) {
       nudging = true;
     }
   } else if (size > seekThreshold(SEEK_ONLY_MS, accuracy)) {
-    seek = cooled;
+    far = true;
   }
+  if (far && cooled) {
+    // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait
+    // there paused. At the end margin there is nothing to wait for: play from there.
+    const landing = clampLocal(
+      roomPosition(room, input.durationMs, input.serverNowMs + lead) + input.offsetMs,
+      player.durationMs,
+    );
+    const atEnd = landing === end;
+    if (!player.paused && !atEnd) out.actions.push({ do: "pause" });
+    setRate(rate);
+    out.actions.push({ do: "seek", positionMs: landing });
+    if (player.paused && atEnd) out.actions.push({ do: "play" });
+    out.catchingUp = !atEnd;
+    out.catchUps = input.catchUps + 1;
+    return out;
+  }
+  if (!far) out.catchUps = 0;
   setRate(nudging ? rate * (drift > 0 ? 1 - NUDGE : 1 + NUDGE) : rate);
-  if (seek) out.actions.push({ do: "seek", positionMs: clampLocal(target + SEEK_LEAD_MS, player.durationMs) });
   if (player.paused) out.actions.push({ do: "play" });
   out.nudging = nudging;
   return out;
+}
+
+// The seek cooldown: 2000 ms from the last seek's start, or after CATCH_UP_RETRIES catch-ups in a row, a backoff from
+// its end that doubles with each further catch-up.
+function cooldown(catchUps: number, took: number): number {
+  if (catchUps < CATCH_UP_RETRIES) return SEEK_COOLDOWN_MS;
+  let backoff = CATCH_UP_BACKOFF_MS;
+  for (let i = CATCH_UP_RETRIES; i < catchUps && backoff < CATCH_UP_BACKOFF_MAX_MS; i++) backoff *= 2;
+  return took + Math.min(backoff, CATCH_UP_BACKOFF_MAX_MS);
 }
 
 // The end margin: seeks never go past the local file's duration − 1000 ms.

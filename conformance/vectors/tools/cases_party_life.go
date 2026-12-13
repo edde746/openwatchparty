@@ -872,10 +872,9 @@ func partyLifeTraces() []Case {
 
 	// SDK.md §8, §9.1, §10.2, §11.1, §11.2: a room starting an epoch with other media replaces the snapshot, then
 	// unbinds and pauses the player once and starts the search; attached with the new choice's ref the player binds
-	// (the bind's setRate) and is loading, held far from the hold point, until the seek cooldown (2000 ms after the
-	// last seek, at local 0) lets the tick seek it to the held 0; then it is ready.
+	// (the bind's setRate) and the step seeks it to the held 0; then it is ready, sent when the spacing is up.
 	{
-		tr := newTrace("a room starting new media pauses the player once; bound again it waits out the seek cooldown, then seeks to the hold point", setup())
+		tr := newTrace("a room starting new media pauses the player once; bound again it seeks to the hold point", setup())
 		room := tr.guestFollowing("host", false)
 		room.Rev, room.Epoch, room.Phase, room.PositionMs, room.AtMs = 8, 3, "waiting", 0, tr.relayNow()
 		room.WaitingOn = []string{"ann"}
@@ -892,16 +891,10 @@ func partyLifeTraces() []Case {
 			State: state("match", matchOf("matched", 0), "choice", choice("ronin-a", "ronin-a"), "player", "loading"),
 		})
 		tr.do(call("attachPlayer", "player", "p1", "ref", "ronin-a"), out{
-			Command: objs(cmd("p1", "setRate", "rate", 1)),
-			State:   state("player", "loading"),
-		})
-		tr.do(advance(250), out{Send: objs(tr.status(3, "loading", matchOf("matched", 0)))})
-		tr.do(advance(1499), out{State: state("player", "loading")})
-		tr.do(advance(1), out{
-			Command: objs(cmd("p1", "seek", "positionMs", 0)),
-			Send:    objs(tr.status(3, "ready", matchOf("matched", 0))),
+			Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "seek", "positionMs", 0)),
 			State:   state("player", "ready"),
 		})
+		tr.do(advance(250), out{Send: objs(tr.status(3, "ready", matchOf("matched", 0)))})
 		add(tr)
 	}
 

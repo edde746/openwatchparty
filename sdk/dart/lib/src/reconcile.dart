@@ -11,7 +11,11 @@ const int seekThresholdMs = 2000;
 const int seekOnlyThresholdMs = 1000;
 const double nudgeFactor = 0.04;
 const int seekLeadMs = 250;
+const int seekLeadMaxMs = 10000;
 const int seekCooldownMs = 2000;
+const int catchUpRetries = 3;
+const int catchUpBackoffMs = 5000;
+const int catchUpBackoffMaxMs = 30000;
 const int heldSeekThresholdMs = 500;
 const int endMarginMs = 1000;
 const double rateTolerance = 0.001;
@@ -103,20 +107,27 @@ final class SeekAction extends StepAction {
   String toString() => 'seek($positionMs)';
 }
 
-/// A step's actions, in the order pause, setRate, seek, play; whether the SDK nudges after it; and when to step again
-/// for a held start.
+/// A step's actions, in the order pause, setRate, seek, play; whether the SDK nudges after it; when to step again for a
+/// held start or a catch-up's wait; and the catch-up state after it.
 final class StepResult {
-  const StepResult(this.actions, this.nudging, this.playInMs);
+  const StepResult(this.actions, this.nudging, this.playInMs, {this.catchingUp = false, this.catchUps = 0});
 
   final List<StepAction> actions;
   final bool nudging;
 
   /// Run a step after this many ms: the play timer of SDK.md §11.2.
   final int? playInMs;
+
+  /// A catch-up is under way: its seek is issued, or the player waits ahead for the room.
+  final bool catchingUp;
+
+  /// The catch-up seeks in a row that haven't brought the player within the seek threshold.
+  final int catchUps;
 }
 
 /// One reconciliation step (SDK.md §11.2). Local position = room position + [offsetMs]. [sinceSeekMs] is null when the
-/// SDK never seeked on this adapter.
+/// SDK never seeked on this adapter, and [seekTookMs] when no SDK seek on it finished (SDK.md §11.1). [catchingUp] and
+/// [catchUps] are the catch-up state the previous step returned.
 StepResult reconcileStep({
   required Phase phase,
   required int positionMs,
@@ -128,11 +139,16 @@ StepResult reconcileStep({
   required PlayerReading player,
   required bool nudging,
   required int? sinceSeekMs,
+  required int? seekTookMs,
+  required bool catchingUp,
+  required int catchUps,
 }) {
   final actions = <StepAction>[];
   if (phase == Phase.idle) return StepResult(actions, false, null);
 
-  final cooled = sinceSeekMs == null || sinceSeekMs >= seekCooldownMs;
+  final took = seekTookMs ?? 0;
+  final lead = min<int>(seekLeadMaxMs, took + max(seekLeadMs, took ~/ 4));
+  final cooled = sinceSeekMs == null || sinceSeekMs >= _seekCooldown(catchUps, took);
   final end = _end(player.durationMs);
   int clamp(int x) => _clamp(x, end);
 
@@ -179,28 +195,65 @@ StepResult reconcileStep({
     setRate(rate);
     return StepResult(actions, false, null);
   }
-  if (player.buffering) return StepResult(actions, nudge, null);
-
   final drift = player.positionMs - target;
+  // A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+  if (catchingUp && player.paused && drift > 0 && player.positionMs <= durationMs + offsetMs) {
+    final wait = (drift / rate).ceil();
+    if (wait <= seekLeadMaxMs) {
+      setRate(rate);
+      return StepResult(actions, false, wait, catchingUp: true, catchUps: catchUps);
+    }
+  }
+  if (player.buffering) return StepResult(actions, nudge, null, catchUps: catchUps);
+
   final size = drift.abs();
-  var seek = false;
+  var far = false;
   if (player.canSetRate) {
     if (size > max(seekThresholdMs, accuracy)) {
       nudge = false;
-      seek = cooled;
+      far = true;
     } else if (nudge) {
       nudge = size >= nudgeExitMs;
     } else if (size > deadbandMs) {
       nudge = true;
     }
   } else if (size > max(seekOnlyThresholdMs, accuracy)) {
-    seek = cooled;
+    far = true;
+  }
+  if (far && cooled) {
+    // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait
+    // there paused. At the end margin there is nothing to wait for: play from there.
+    final roomThen = positionAt(
+      playing: true,
+      positionMs: positionMs,
+      atMs: atMs,
+      rate: rate,
+      durationMs: durationMs,
+      t: relayNowMs + lead,
+    );
+    final landing = clamp(roomThen + offsetMs);
+    final atEnd = landing == end;
+    if (!player.paused && !atEnd) actions.add(const PauseAction());
+    setRate(rate);
+    actions.add(SeekAction(landing));
+    if (player.paused && atEnd) actions.add(const PlayAction());
+    return StepResult(actions, false, null, catchingUp: !atEnd, catchUps: catchUps + 1);
   }
   final factor = drift > 0 ? 1 - nudgeFactor : 1 + nudgeFactor;
   setRate(nudge ? rate * factor : rate);
-  if (seek) actions.add(SeekAction(clamp(target + seekLeadMs)));
   if (player.paused) actions.add(const PlayAction());
-  return StepResult(actions, nudge, null);
+  return StepResult(actions, nudge, null, catchUps: far ? catchUps : 0);
+}
+
+/// The seek cooldown (SDK.md §11.2): 2000 ms from the last seek's start, or after [catchUpRetries] catch-ups in a row, a
+/// backoff from its end that doubles with each further catch-up.
+int _seekCooldown(int catchUps, int took) {
+  if (catchUps < catchUpRetries) return seekCooldownMs;
+  var backoff = catchUpBackoffMs;
+  for (var i = catchUpRetries; i < catchUps && backoff < catchUpBackoffMaxMs; i++) {
+    backoff *= 2;
+  }
+  return took + min(backoff, catchUpBackoffMaxMs);
 }
 
 /// Where a bound adapter holds (SDK.md §11.2): the anchor, clamped, while the room is paused or waiting, or plays but

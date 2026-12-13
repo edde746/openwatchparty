@@ -176,6 +176,9 @@ void main() {
       ),
       nudging: input.boolean('nudging'),
       sinceSeekMs: input.nullableInteger('sinceSeekMs'),
+      seekTookMs: input.nullableInteger('seekTookMs'),
+      catchingUp: input.boolean('catchingUp'),
+      catchUps: input.integer('catchUps'),
     );
     return {
       'actions': [
@@ -189,6 +192,8 @@ void main() {
       ],
       'nudging': result.nudging,
       'playInMs': result.playInMs,
+      'catchingUp': result.catchingUp,
+      'catchUps': result.catchUps,
     };
   });
 

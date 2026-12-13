@@ -175,6 +175,10 @@ export class WatchParty<T = unknown> {
   #appliedRate = 1;
   #nudging = false;
   #lastSeekAt: number | null = null;
+  /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
+  #seekTookMs: number | null = null;
+  #catchingUp = false;
+  #catchUps = 0;
   /** Every adapter with commands queued or running, released ones included. */
   readonly #lanes = new Map<PlayerAdapter, Lane>();
   /** Settles once no released adapter has a command left. */
@@ -371,6 +375,7 @@ export class WatchParty<T = unknown> {
     if (player !== this.#adapter) {
       this.#releaseAdapter();
       this.#lastSeekAt = null;
+      this.#seekTookMs = null;
     }
     this.#adapter = player;
     this.#adapterRef = ref;
@@ -553,8 +558,8 @@ export class WatchParty<T = unknown> {
     const adapter = this.#adapter;
     const seeks = adapter !== null && this.#bound;
     if (seeks) {
-      this.#lastSeekAt = this.#env.nowMs();
-      this.#enqueue(adapter, (a) => a.seek(positionMs), "seek");
+      this.#endCatchUp();
+      this.#seek(adapter, positionMs);
     }
     this.#link!.send({ type: "seek", positionMs: Math.max(0, local) });
     this.#holdFor("seek");
@@ -589,6 +594,7 @@ export class WatchParty<T = unknown> {
       throw new PartyError("invalid_message", `offsetMs must be an integer from −${MAX_OFFSET_MS} to ${MAX_OFFSET_MS}`);
     }
     this.#offsetMs = offsetMs;
+    this.#endCatchUp();
     this.#changed();
     this.#step();
   }
@@ -1076,7 +1082,9 @@ export class WatchParty<T = unknown> {
     this.#bound = false;
     this.#blocked = false;
     this.#nudging = false;
+    this.#endCatchUp();
     this.#lastSeekAt = null;
+    this.#seekTookMs = null;
     this.#player = "idle";
   }
 
@@ -1238,6 +1246,7 @@ export class WatchParty<T = unknown> {
     const adapter = this.#adapter!;
     this.#bound = true;
     this.#nudging = false;
+    this.#endCatchUp();
     const rate = this.#room?.rate ?? 1;
     this.#appliedRate = rate;
     if (typeof adapter.setRate === "function") this.#enqueue(adapter, (a) => a.setRate?.(rate));
@@ -1247,7 +1256,30 @@ export class WatchParty<T = unknown> {
     this.#bound = false;
     this.#blocked = false;
     this.#nudging = false;
+    this.#endCatchUp();
     clearTimeout(this.#playTimer);
+  }
+
+  #endCatchUp(): void {
+    this.#catchingUp = false;
+    this.#catchUps = 0;
+  }
+
+  /**
+   * Queues an SDK seek and times it (SDK.md §11.1): a seek that returns while no later SDK seek was issued, on the
+   * attached adapter, sets the seek duration.
+   */
+  #seek(adapter: PlayerAdapter, positionMs: number): void {
+    const at = this.#env.nowMs();
+    this.#lastSeekAt = at;
+    this.#enqueue(
+      adapter,
+      async (a) => {
+        await a.seek(positionMs);
+        if (a === this.#adapter && this.#lastSeekAt === at) this.#seekTookMs = this.#env.nowMs() - at;
+      },
+      "seek",
+    );
   }
 
   #unbindAndPause(): void {
@@ -1307,8 +1339,10 @@ export class WatchParty<T = unknown> {
   // other. No step starts while the attached adapter's lane is busy.
   async #drain(adapter: PlayerAdapter, lane: Lane): Promise<void> {
     lane.busy = true;
+    let seeked = false;
     for (let job = lane.jobs.shift(); job !== undefined; job = lane.jobs.shift()) {
       lane.seeking = job.kind === "seek";
+      seeked ||= lane.seeking;
       try {
         await job.run(adapter);
       } catch {
@@ -1323,7 +1357,8 @@ export class WatchParty<T = unknown> {
       return;
     }
     if (this.#connection === "connected" || this.#connection === "reconnecting") this.#changed();
-    if (this.#stepWanted) {
+    // A finished seek steps at once, so a catch-up starts on time (SDK.md §11.1).
+    if (this.#stepWanted || seeked) {
       this.#stepWanted = false;
       this.#step();
     }
@@ -1365,8 +1400,13 @@ export class WatchParty<T = unknown> {
       },
       nudging: this.#nudging,
       sinceSeekMs: this.#lastSeekAt === null ? null : local - this.#lastSeekAt,
+      seekTookMs: this.#seekTookMs,
+      catchingUp: this.#catchingUp,
+      catchUps: this.#catchUps,
     });
     this.#nudging = out.nudging;
+    this.#catchingUp = out.catchingUp;
+    this.#catchUps = out.catchUps;
     for (const action of out.actions) {
       switch (action.do) {
         case "pause":
@@ -1377,8 +1417,7 @@ export class WatchParty<T = unknown> {
           this.#enqueue(adapter, (a) => a.setRate?.(action.rate));
           break;
         case "seek":
-          this.#lastSeekAt = local;
-          this.#enqueue(adapter, (a) => a.seek(action.positionMs), "seek");
+          this.#seek(adapter, action.positionMs);
           break;
         case "play":
           this.#enqueue(adapter, (a) => this.#play(a));
@@ -1405,9 +1444,10 @@ export class WatchParty<T = unknown> {
     const { adapter, room, media } = { adapter: this.#adapter, room: this.#room, media: this.#media };
     if (media === null || this.#match?.state === "unavailable" || this.#away) return "idle";
     if (!this.#bound || adapter === null || room === null) return "loading";
-    // A seek the SDK issued is in flight from the moment it is queued.
+    // A seek the SDK issued is in flight from the moment it is queued, and a catch-up lasts until the player starts.
     const lane = this.#lanes.get(adapter);
     if (!adapter.firstFrameShown || lane?.seeking === true || lane?.jobs.some((j) => j.kind === "seek")) return "loading";
+    if (this.#catchingUp) return "loading";
     const now = this.#relayNow();
     // Without relay time the SDK can't tell where a playing room is.
     if (room.phase === "playing" && now === null) return "loading";

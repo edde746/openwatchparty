@@ -156,6 +156,10 @@ public class WatchParty<T> internal constructor(
     private var appliedRate = 1.0
     private var nudging = false
     private var lastSeekAtMs: Long? = null
+    /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
+    private var seekTookMs: Long? = null
+    private var catchingUp = false
+    private var catchUps = 0L
     private var playerState = PlayerState.IDLE
     /** The adapters with a command queued or running, each with its own lane (SDK.md §11.1). */
     private val lanes = mutableListOf<Lane>()
@@ -845,6 +849,7 @@ public class WatchParty<T> internal constructor(
         if (player !== old) {
             release()
             lastSeekAtMs = null
+            seekTookMs = null
         }
         adapter = player
         attachedRef = ref
@@ -915,6 +920,7 @@ public class WatchParty<T> internal constructor(
         val player = adapter ?: return
         bound = true
         nudging = false
+        endCatchUp()
         val rate = room?.rate ?: 1.0
         appliedRate = rate
         if (player.canSetRate) command(player) { setRate(rate) }
@@ -926,8 +932,14 @@ public class WatchParty<T> internal constructor(
         bound = false
         blocked = false
         nudging = false
+        endCatchUp()
         playTimer?.cancel()
         playTimer = null
+    }
+
+    private fun endCatchUp() {
+        catchingUp = false
+        catchUps = 0
     }
 
     /**
@@ -981,10 +993,12 @@ public class WatchParty<T> internal constructor(
         lane.queue.addLast(command)
         lanes += lane
         scope.launch {
+            var seeked = false
             try {
                 while (true) {
                     val next = lane.queue.removeFirstOrNull() ?: break
                     lane.running = next
+                    seeked = seeked || next.seek
                     try {
                         next.run(player)
                     } catch (e: CancellationException) {
@@ -1003,7 +1017,8 @@ public class WatchParty<T> internal constructor(
             updatePlayer()
             publish()
             requestStatus()
-            if (stepWanted) {
+            // A finished seek steps at once, so a catch-up starts on time (SDK.md §11.1).
+            if (stepWanted || seeked) {
                 stepWanted = false
                 step()
             }
@@ -1027,9 +1042,17 @@ public class WatchParty<T> internal constructor(
         }
     }
 
+    /**
+     * Queues an SDK seek and times it (SDK.md §11.1): a seek that returns while no later SDK seek was issued, on the
+     * attached adapter, sets the seek duration.
+     */
     private fun seekCommand(player: PlayerAdapter, positionMs: Long) {
-        lastSeekAtMs = clock.nowMs()
-        command(player, seek = true) { seek(positionMs) }
+        val at = clock.nowMs()
+        lastSeekAtMs = at
+        command(player, seek = true) {
+            seek(positionMs)
+            if (this === adapter && lastSeekAtMs == at) seekTookMs = clock.nowMs() - at
+        }
     }
 
     /** A seek the SDK issued on [player] is queued or running. */
@@ -1075,9 +1098,14 @@ public class WatchParty<T> internal constructor(
                 appliedRate = appliedRate,
                 nudging = nudging,
                 sinceSeekMs = lastSeekAtMs?.let { clock.nowMs() - it },
+                seekTookMs = seekTookMs,
+                catchingUp = catchingUp,
+                catchUps = catchUps,
             ),
         )
         nudging = out.nudging
+        catchingUp = out.catchingUp
+        catchUps = out.catchUps
         playTimer?.cancel()
         playTimer = out.playInMs?.let { scope.after(it) { step() } }
         for (action in out.actions) {
@@ -1122,7 +1150,8 @@ public class WatchParty<T> internal constructor(
         val player = adapter
         val room = room
         if (!bound || player == null || room == null) return PlayerState.LOADING
-        if (!player.firstFrameShown || seeking(player)) return PlayerState.LOADING
+        // A catch-up lasts until the player starts (SDK.md §10.2).
+        if (!player.firstFrameShown || seeking(player) || catchingUp) return PlayerState.LOADING
         val now = link?.relayNow()
         // Without relay time the SDK can't place the player in a playing room (SDK.md §10.2).
         if (room.phase == Phase.PLAYING && now == null) return PlayerState.LOADING
@@ -1223,7 +1252,10 @@ public class WatchParty<T> internal constructor(
         if (positionMs < 0) throw PartyException(PartyException.INVALID_MESSAGE, "positionMs is negative")
         val roomPositionMs = wirePosition(positionMs)
         val player = adapter?.takeIf { bound }
-        player?.let { seekCommand(it, positionMs) }
+        player?.let {
+            endCatchUp()
+            seekCommand(it, positionMs)
+        }
         hold("seek")
         send(Out.seek(roomPositionMs))
         // The queued local seek is an SDK seek: the player is `loading` until it has run (SDK.md §10.2 rule 5, §12).
@@ -1268,6 +1300,7 @@ public class WatchParty<T> internal constructor(
             throw PartyException(PartyException.INVALID_MESSAGE, "offsetMs is beyond ${Owp.MAX_OFFSET_MS} either way")
         }
         this.offsetMs = offsetMs
+        endCatchUp()
         updatePlayer()
         publish()
         requestStatus()
@@ -1579,6 +1612,8 @@ public class WatchParty<T> internal constructor(
         offsetMs = 0
         away = false
         lastSeekAtMs = null
+        seekTookMs = null
+        endCatchUp()
         stepWanted = false
         playerState = PlayerState.IDLE
         lastStatus = null

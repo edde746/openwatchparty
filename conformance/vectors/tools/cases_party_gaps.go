@@ -43,16 +43,21 @@ func partyGapTraces() []Case {
 
 	// SDK.md §9.6, §10.2, §11.1, §11.2: the adapter attached before the match with the ref of the file it has open
 	// binds when the walk chooses the candidate holding that ref, whose id differs from it: the bind's setRate, then
-	// the step's seek 250 ms ahead of the room and play.
+	// the step's catch-up seek 250 ms ahead of the room; the player waits there and plays when the room reaches it.
 	{
 		tr := newTrace("a matching outcome binds an adapter attached with the chosen candidate's ref, which differs from its id", setup())
 		tr.guestJoined(trCode, playingRoom("host"), heat())
 		tr.do(player("p1", "positionMs", 0, "paused", true, "durationMs", heatMs+500, "canSetRate", true), out{})
 		tr.do(call("attachPlayer", "player", "p1", "ref", "heat.mkv"), out{State: state("player", "loading")})
 		tr.do(answer(candidate("heat-a", "ref", "heat.mkv", "durationMs", heatMs+500)), out{
-			Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "seek", "positionMs", 610_250), cmd("p1", "play")),
+			Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "seek", "positionMs", 610_250)),
 			State: state("match", m500, "choice", choice("heat-a", "heat.mkv"), "candidates", objs(ranked("heat-a", 500)),
-				"player", "ready"),
+				"player", "loading"),
+		})
+		tr.do(advance(250), out{
+			Command: objs(cmd("p1", "play")),
+			Send:    objs(tr.status(2, "loading", m500)),
+			State:   state("player", "ready"),
 		})
 		tr.do(advance(250), out{Send: objs(tr.status(2, "ready", m500))})
 		add(tr)

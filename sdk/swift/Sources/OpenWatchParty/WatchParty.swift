@@ -178,6 +178,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var appliedRate = 1.0
     private var nudging = false
     private var lastSeekAtMs: Int64?
+    /// How long the last SDK seek on this adapter took (SDK.md §11.1).
+    private var seekTookMs: Int64?
+    private var catchingUp = false
+    private var catchUps: Int64 = 0
     private var playerState = PlayerState.idle
     /// The adapters with a command queued or running, each with its own lane (SDK.md §11.1).
     private var lanes: [Lane] = []
@@ -861,6 +865,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         if player !== adapter {
             release()
             lastSeekAtMs = nil
+            seekTookMs = nil
         }
         adapter = player
         attachedRef = ref
@@ -925,6 +930,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         guard let player = adapter else { return }
         bound = true
         nudging = false
+        endCatchUp()
         let rate = room?.rate ?? 1
         appliedRate = rate
         if player.canSetRate { command(player) { try await $0.setRate(rate) } }
@@ -936,8 +942,14 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         bound = false
         blocked = false
         nudging = false
+        endCatchUp()
         playTimer?.cancel()
         playTimer = nil
+    }
+
+    private func endCatchUp() {
+        catchingUp = false
+        catchUps = 0
     }
 
     /// Releases the attached adapter (SDK.md §11.2): its commands that haven't started are dropped, and while nudging
@@ -975,9 +987,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         lane.queue.append(command)
         lanes.append(lane)
         spawn { [self] in
+            var seeked = false
             while !lane.queue.isEmpty {
                 let next = lane.queue.removeFirst()
                 lane.running = next
+                seeked = seeked || next.seek
                 // A failed command is undone by the next step.
                 try? await next.run(player)
                 lane.running = nil
@@ -988,7 +1002,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             updatePlayer()
             publish()
             requestStatus()
-            if stepWanted {
+            // A finished seek steps at once, so a catch-up starts on time (SDK.md §11.1).
+            if stepWanted || seeked {
                 stepWanted = false
                 step()
             }
@@ -1011,9 +1026,15 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         waiting.waiter.resume(())
     }
 
+    /// Queues an SDK seek and times it (SDK.md §11.1): a seek that returns while no later SDK seek was issued, on the
+    /// attached adapter, sets the seek duration.
     private func seekCommand(_ player: any PlayerAdapter, _ positionMs: Int64) {
-        lastSeekAtMs = clock.nowMs()
-        command(player, seek: true) { try await $0.seek(to: positionMs) }
+        let at = clock.nowMs()
+        lastSeekAtMs = at
+        command(player, seek: true) { [self] player in
+            try await player.seek(to: positionMs)
+            if player === adapter && lastSeekAtMs == at { seekTookMs = clock.nowMs() - at }
+        }
     }
 
     /// A seek the SDK issued on `player` is queued or running.
@@ -1056,9 +1077,14 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             seekAccuracyMs: accuracyMs(player),
             appliedRate: appliedRate,
             nudging: nudging,
-            sinceSeekMs: lastSeekAtMs.map { clock.nowMs() - $0 }
+            sinceSeekMs: lastSeekAtMs.map { clock.nowMs() - $0 },
+            seekTookMs: seekTookMs,
+            catchingUp: catchingUp,
+            catchUps: catchUps
         ))
         nudging = out.nudging
+        catchingUp = out.catchingUp
+        catchUps = out.catchUps
         playTimer?.cancel()
         playTimer = out.playInMs.map { clock.after($0) { [self] in step() } }
         for action in out.actions {
@@ -1100,7 +1126,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func computePlayerState() -> PlayerState {
         if media == nil || match?.state == .unavailable || away { return .idle }
         guard bound, let player = adapter, let room else { return .loading }
-        if !player.firstFrameShown || seeking(player) { return .loading }
+        // A catch-up lasts until the player starts (SDK.md §10.2).
+        if !player.firstFrameShown || seeking(player) || catchingUp { return .loading }
         let now = link?.relayNow()
         // Without relay time the SDK can't place the player in a playing room (SDK.md §10.2).
         if room.phase == .playing && now == nil { return .loading }
@@ -1205,7 +1232,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         if positionMs < 0 { throw PartyError(.invalidMessage, "positionMs is negative") }
         let roomPositionMs = try wirePosition(positionMs)
         let seeks = bound && adapter != nil
-        if seeks, let player = adapter { seekCommand(player, positionMs) }
+        if seeks, let player = adapter {
+            endCatchUp()
+            seekCommand(player, positionMs)
+        }
         hold("seek")
         send(Out.seek(positionMs: roomPositionMs))
         // The queued local seek is an SDK seek: the player is loading until it has run (SDK.md §10.2 rule 5, §12).
@@ -1248,6 +1278,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             throw PartyError(.invalidMessage, "offsetMs is beyond \(Owp.maxOffsetMs) either way")
         }
         self.offsetMs = offsetMs
+        endCatchUp()
         updatePlayer()
         publish()
         requestStatus()
@@ -1556,6 +1587,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         offsetMs = 0
         away = false
         lastSeekAtMs = nil
+        seekTookMs = nil
+        endCatchUp()
         stepWanted = false
         playerState = .idle
         lastStatus = nil

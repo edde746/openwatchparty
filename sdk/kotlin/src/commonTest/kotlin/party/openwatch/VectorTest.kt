@@ -115,6 +115,9 @@ class VectorTest {
                 appliedRate = player["rate"].num(),
                 nudging = case.input["nudging"].bool(),
                 sinceSeekMs = case.input["sinceSeekMs"].longOrNull(),
+                seekTookMs = case.input["seekTookMs"].longOrNull(),
+                catchingUp = case.input["catchingUp"].bool(),
+                catchUps = case.input["catchUps"].long(),
             ),
         )
         val actions = out.actions.map {
@@ -136,6 +139,8 @@ class VectorTest {
         assertEquals(expected, actions, "actions")
         assertEquals(case.expect["nudging"].bool(), out.nudging, "nudging")
         assertEquals(case.expect["playInMs"].longOrNull(), out.playInMs, "playInMs")
+        assertEquals(case.expect["catchingUp"].bool(), out.catchingUp, "catchingUp")
+        assertEquals(case.expect["catchUps"].long(), out.catchUps, "catchUps")
     }
 
     private fun micro(rate: Double): Long = (rate * 1e6).roundToLong()

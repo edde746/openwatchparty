@@ -261,7 +261,7 @@ func partyMatchTraces() []Case {
 		tr.do(hold("p1"), out{})
 		tr.do(call("pause"), out{
 			Command: objs(cmd("p1", "pause")),
-			Send:    objs(o("type", "pause", "positionMs", 610_500)),
+			Send:    objs(o("type", "pause", "positionMs", 610_250)),
 		})
 		tr.do(call("seek", "ms", 700_000), out{
 			Send:  objs(o("type", "seek", "positionMs", 700_000)),

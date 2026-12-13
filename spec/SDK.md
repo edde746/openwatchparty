@@ -125,8 +125,9 @@ These values are constants, not settings:
 |nudge|× 0.96 ahead, × 1.04 behind, until under 150 ms|§11|
 |seek threshold|2000 ms with rate control and 1000 ms without, or the adapter's seek accuracy when larger|§11|
 |held seek threshold|500 ms, or the adapter's seek accuracy when larger|§10, §11|
-|seek lead|250 ms|§11|
-|seek cooldown|2000 ms|§11|
+|seek lead|the last seek's duration s + max(250, s / 4) ms, at most 10000 ms; 250 ms before any seek has finished|§11|
+|seek cooldown|2000 ms; after 3 catch-ups in a row, s + 5000 ms, doubling with each further catch-up to at most s + 30000 ms|§11|
+|catch-up wait|at most 10000 ms|§11|
 |end margin|1000 ms|§11|
 |rate tolerance|0.001|§11|
 |command hold|2000 ms|§12|
@@ -812,7 +813,7 @@ The step of §11.2 still issues `play`. The app asks the user to start the playe
 2. When `match.state` is `unavailable`, it is `idle`.
 3. When away, it is `idle`.
 4. When not bound, it is `loading`.
-5. When bound and the first frame isn't shown, or a seek the SDK issued is queued or running, it is `loading`.
+5. When bound and the first frame isn't shown, a seek the SDK issued is queued or running, or a catch-up of §11.2 is under way, it is `loading`.
 6. When bound, the room is `playing` and relay time is unknown, it is `loading`.
 7. When held (§11.2) and `|position − holdAt| > max(500, seek accuracy)`, it is `loading`.
 8. When blocked, it is `loading`.
@@ -858,12 +859,13 @@ A step also runs at once after any of these:
 - `playerChanged()`
 - the end of a command hold
 - the play timer firing
+- the attached adapter's lane emptying after it ran a seek
 
 #### Command lanes
 
 Each adapter has its own command lane. Its commands run one at a time, in order, and each is awaited. A failing command is ignored, since the next step corrects it. Lanes of different adapters never wait for each other.
 
-No step starts while a command on the attached adapter's lane is queued or running. A step requested meanwhile is remembered as one flag, and runs once that lane's last queued command finishes. Several requests become one step.
+No step starts while a command on the attached adapter's lane is queued or running. A step requested meanwhile is remembered as one flag, and runs once that lane's last queued command finishes. Several requests become one step. A lane that ran a seek also runs one step when it empties, requested or not, so that a catch-up's wait starts at once.
 
 No step runs during a command hold of §12, and the hold's end runs one.
 
@@ -879,15 +881,30 @@ A step reads these inputs:
 - the applied rate
 - whether the SDK is nudging
 - the milliseconds since the SDK last issued a seek on this adapter, on the local clock, or null when it never has
+- the seek duration below, or null when no seek has taught one
+- the catch-up state the previous step left: whether a catch-up is under way, and the count of catch-ups in a row
+
+#### Seek duration
+
+The seek duration is how long the adapter takes to land a seek. The SDK times each seek it issues on the attached adapter, on the local clock, from the moment it queues the seek to the moment the adapter's `seek` returns. A finished seek sets the duration when all of these hold:
+
+- It didn't throw.
+- No later SDK seek was issued while it ran.
+- Its adapter is still the attached one.
+
+The duration belongs to the adapter, as the time of the last seek does: attaching another adapter clears both, and so does the start of a session.
 
 ### 11.2 The step
 
 A step compares the player with the room, and queues the commands that bring it back in line:
 
 ```
-if phase is idle: no action; nudging = false; stop.
+if phase is idle: no action; nudging = false; catchingUp = false; catchUps = 0; stop.
 a      = the adapter's seek accuracy
-cooled = the SDK never seeked on this adapter, or issued its last seek ≥ 2000 ms ago
+s      = the seek duration of §11.1, or 0 when null
+lead   = min(10000, s + max(250, floor(s / 4)))       # ms of relay time
+cooled = the SDK never seeked on this adapter, or issued its last seek ≥ cooldown ago, where
+         cooldown = 2000 when catchUps < 3, else s + min(30000, 5000 × 2^(catchUps − 3))
 end    = adapter.durationMs − 1000 (at least 0) when the adapter knows a duration > 0, else none
 clamp(x) = max(0, x), and at most end when end exists
 anchor = positionMs + offsetMs                        # local position at atMs
@@ -902,41 +919,75 @@ if held:
     pause                        if the adapter isn't paused
     setRate(rate)                if it can set rates and |applied − rate| > 0.001
     seek(holdAt)                 if |position − holdAt| > max(500, a) and cooled
-    nudging = false; start the play timer for playIn when set; stop.
+    nudging = false; catchingUp = false; catchUps = 0
+    start the play timer for playIn when set; stop.
 
 target   = max(0, P(now) + offsetMs)
 nudging  = nudging and the adapter can set rates
 if end exists and target ≥ end and position ≥ end:    # both at the local file's end
-    setRate(rate) if it can set rates and |applied − rate| > 0.001; nudging = false; stop.
-if the adapter is buffering: no action; stop.
+    setRate(rate) if it can set rates and |applied − rate| > 0.001
+    nudging = false; catchingUp = false; catchUps = 0; stop.
 
 drift = position − target
-seek  = false
+if catchingUp and the adapter is paused and drift > 0 and position ≤ durationMs + offsetMs:
+    wait = ceil(drift / rate)                         # the catch-up's wait
+    if wait ≤ 10000:
+        setRate(rate) if it can set rates and |applied − rate| > 0.001
+        nudging = false; start the play timer for wait; stop.
+catchingUp = false
+if the adapter is buffering: no action; stop.
+
+far = false
 with rate control:
-    |drift| > max(2000, a):  nudging = false; seek = cooled
+    |drift| > max(2000, a):  nudging = false; far = true
     else if nudging:         nudging = (|drift| ≥ 150)
     else if |drift| > 350:   nudging = true
 without rate control:
-    |drift| > max(1000, a):  seek = cooled
+    |drift| > max(1000, a):  far = true
+
+if far and cooled:                                    # a catch-up
+    landing = clamp(P(now + lead) + offsetMs)
+    atEnd   = end exists and landing = end
+    pause                        if the adapter isn't paused and not atEnd
+    setRate(rate)                if it can set rates and |applied − rate| > 0.001
+    seek(landing)
+    play                         if the adapter is paused and atEnd
+    nudging = false; catchingUp = not atEnd; catchUps = catchUps + 1; stop.
+
+if not far: catchUps = 0
 want = nudging ? rate × (drift > 0 ? 0.96 : 1.04) : rate
 setRate(want)                if it can set rates and |applied − want| > 0.001
-seek(clamp(target + 250))    if seek
 play                         if the adapter is paused
 ```
 
-Here `P(now)` is the room position of §8, and `rate` is the room's. Each product and quotient is its own double, as §2 requires. A `setRate` action's rate is rounded to 6 decimals, and the applied rate becomes that rounded value.
+Here `P(t)` is the room position of §8 at relay time `t`, `durationMs` is the media's, and `rate` is the room's. Each product and quotient is its own double, as §2 requires. A `setRate` action's rate is rounded to 6 decimals, and the applied rate becomes that rounded value.
 
 Actions run in the order pause, setRate, seek, play, each queued as §11.1 says. Issuing a seek records its time, for `cooled`. From then until it finishes, the seek counts as in flight for §10.2. Step seeks never go past the end margin.
+
+#### Catch-up
+
+A catch-up brings a running player that is too far from the room back to it. A seek takes time to land, and the room plays on meanwhile. So the catch-up seeks to where the room will be once the seek has landed, `lead` ms of relay time from now, and pauses the player there:
+
+- The lead is the last seek's duration plus a margin of a quarter of it, at least 250 ms. With no duration known yet, it is 250 ms.
+- A player that lands ahead waits paused, with the room's rate applied, and the play timer starts it when the room reaches it. It doesn't seek back.
+- A player that lands behind gets another catch-up when it is still past the seek threshold and cooled. That one leads by the duration of the seek that just landed late.
+- A landing at the end margin has nothing to wait for, so the player plays from there at once.
+
+So a player whose seeks take a steady time catches up in at most two seeks. The wait counts as a catch-up under way, so the player reports `loading`, never `buffering`, until it starts (§10.2).
+
+Each step re-evaluates the wait. The wait ends when the room reaches the player, when the player isn't paused, when the room holds, and when the player is further ahead than `durationMs + offsetMs` or than 10000 ms of waiting. A catch-up also ends, and its count starts over, on binding and unbinding, on `setOffset` and on a local `seek` command. A step that then finds the player too far away seeks it again at once, as far as the cooldown allows.
+
+`catchUps` counts the catch-ups in a row that haven't brought the player within the seek threshold. After 3, the next one waits for the backoff in `cooled`, counted from the end of the last seek, while the player plays on and reports as usual. A player within the threshold, a held room and the player at its file's end set the count back to 0.
 
 #### Seek accuracy
 
 `a` is the adapter's `seekAccuracyMs` of §16.4, read at every step. It says how far from the requested position a seek may land, such as a player's keyframe distance. A value that isn't an integer ≥ 0 counts as 0.
 
-`a` raises every seek threshold, here and in §10.2. The nudge thresholds, 350 and 150, and the seek lead don't change. A player that can't seek at all declares a very large value, and is followed by rate only.
+`a` raises every seek threshold, here and in §10.2. The nudge thresholds, 350 and 150, the seek lead and the catch-up's wait don't change. A player that can't seek at all declares a very large value, and is followed by rate only.
 
 #### The play timer
 
-A step that holds with `playIn` starts a one-shot play timer for `playIn` ms, which runs a step. Each step replaces or cancels the timer, and unbinding cancels it. Its delay is clamped as §2 says.
+A step that holds with `playIn`, or a catch-up that waits, starts a one-shot play timer for that many ms, which runs a step. Each step replaces or cancels the timer, and unbinding cancels it. Its delay is clamped as §2 says.
 
 #### Releasing an adapter
 
@@ -981,7 +1032,7 @@ The checks run in a fixed order. For `play`, `pause`, `seek` and `setRate` it is
 
 Local effects touch the adapter only while it is bound. Some commands have details of their own:
 
-- A `seek` command's local seek is unclamped. It counts as an SDK seek for the cooldown and for `loading`.
+- A `seek` command's local seek is unclamped. It counts as an SDK seek for the cooldown, the seek duration and `loading`, and it ends a catch-up of §11.2.
 - `pause` also checks its computed `positionMs`, as §2 requires.
 - `setRate` rejects NaN.
 - `setMedia` sends `positionMs` as given, since the new media's timeline is the host's own file.
@@ -1010,7 +1061,7 @@ The offset shifts the user's file against the room. The local position is the ro
 
 A positive offset means the user's file is ahead, with extra footage before the same scene, such as a longer intro.
 
-`setOffset(ms)` takes an integer from −604800000 to 604800000 inclusive. Anything else throws `invalid_message` and changes nothing. It needs neither a room nor media, and it works while idle or reconnecting. But a value set outside a room is reset by the next `joined`.
+`setOffset(ms)` takes an integer from −604800000 to 604800000 inclusive. Anything else throws `invalid_message` and changes nothing. It needs neither a room nor media, and it works while idle or reconnecting. But a value set outside a room is reset by the next `joined`. It ends a catch-up of §11.2, so the step it runs corrects the player for the new offset at once.
 
 The offset becomes 0 on every new epoch, as §9.1 says. A resumed `joined` with the same epoch keeps it, and so does `resolveAgain()`.
 
@@ -1290,7 +1341,7 @@ The reads are cheap and synchronous, since the SDK reads them on every tick of �
 
 #### Commands
 
-Commands return when the player has done them. A `seek` that returns early makes the SDK measure mid-seek positions. A command must finish or throw, because a hung one holds its lane and the release completion of §11.2.
+Commands return when the player has done them. A `seek` that returns early makes the SDK measure mid-seek positions, and too short a seek duration for the lead of §11.2. A command must finish or throw, because a hung one holds its lane and the release completion of §11.2.
 
 `play` throws when the player refuses to start, such as a browser blocking playback without a user gesture. The SDK then reports `loading` and emits `PlayBlocked` (§10.2).
 
