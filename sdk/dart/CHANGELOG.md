@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- No change in the Dart SDK. The version follows the other SDKs, whose 1.2.1 fixes don't apply to Dart.
+
 ## 1.2.0
 
 - A catch-up seek now lands where the room will be once the seek is done. The SDK times each seek it issues and leads the next one by that time plus a quarter, then waits paused for the room and starts with it. A player whose seeks take seconds, such as one streaming from a remote server, now catches up in at most two seeks instead of seeking again and again. After three catch-ups in a row that land behind, the next one waits for a backoff of 5 to 30 seconds.
