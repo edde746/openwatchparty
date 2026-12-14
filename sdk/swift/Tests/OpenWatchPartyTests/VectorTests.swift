@@ -91,6 +91,7 @@ import Testing
                 nudging: try bool(c.input["nudging"]),
                 sinceSeekMs: c.input["sinceSeekMs"]?.int,
                 seekTookMs: c.input["seekTookMs"]?.int,
+                playTookMs: c.input["playTookMs"]?.int,
                 catchingUp: try bool(c.input["catchingUp"]),
                 catchUps: try #require(c.input["catchUps"]?.int)
             ))

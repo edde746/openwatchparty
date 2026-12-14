@@ -177,6 +177,7 @@ void main() {
       nudging: input.boolean('nudging'),
       sinceSeekMs: input.nullableInteger('sinceSeekMs'),
       seekTookMs: input.nullableInteger('seekTookMs'),
+      playTookMs: input.nullableInteger('playTookMs'),
       catchingUp: input.boolean('catchingUp'),
       catchUps: input.integer('catchUps'),
     );

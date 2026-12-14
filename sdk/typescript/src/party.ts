@@ -180,6 +180,8 @@ export class WatchParty<T = unknown> {
   #lastSeekAt: number | null = null;
   /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
   #seekTookMs: number | null = null;
+  /** How long the last SDK play on this adapter took (SDK.md §11.1). */
+  #playTookMs: number | null = null;
   #catchingUp = false;
   #catchUps = 0;
   /** Every adapter with commands queued or running, released ones included. */
@@ -379,6 +381,7 @@ export class WatchParty<T = unknown> {
       this.#releaseAdapter();
       this.#lastSeekAt = null;
       this.#seekTookMs = null;
+      this.#playTookMs = null;
     }
     this.#adapter = player;
     this.#adapterRef = ref;
@@ -1091,6 +1094,7 @@ export class WatchParty<T = unknown> {
     this.#endCatchUp();
     this.#lastSeekAt = null;
     this.#seekTookMs = null;
+    this.#playTookMs = null;
     this.#player = "idle";
   }
 
@@ -1407,6 +1411,7 @@ export class WatchParty<T = unknown> {
       nudging: this.#nudging,
       sinceSeekMs: this.#lastSeekAt === null ? null : local - this.#lastSeekAt,
       seekTookMs: this.#seekTookMs,
+      playTookMs: this.#playTookMs,
       catchingUp: this.#catchingUp,
       catchUps: this.#catchUps,
     });
@@ -1472,13 +1477,16 @@ export class WatchParty<T = unknown> {
   }
 
   /**
-   * A step's play. A play that throws while the bound adapter then reads paused means the player refused to start,
+   * A step's play, timed from the call to its return (SDK.md §11.1): one that returns on the attached adapter sets the
+   * play duration. A play that throws while the bound adapter then reads paused means the player refused to start,
    * such as a browser that wants a user gesture: the player is blocked, reported as loading, and the app hears it once
    * (SDK.md §10.2).
    */
   async #play(adapter: PlayerAdapter): Promise<void> {
+    const at = this.#env.nowMs();
     try {
       await adapter.play();
+      if (adapter === this.#adapter) this.#playTookMs = this.#env.nowMs() - at;
     } catch (error) {
       const refused = adapter === this.#adapter && this.#bound && adapter.paused && this.#room?.phase === "playing";
       if (!refused || this.#blocked) return;

@@ -158,6 +158,9 @@ public class WatchParty<T> internal constructor(
     private var lastSeekAtMs: Long? = null
     /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
     private var seekTookMs: Long? = null
+
+    /** How long the last SDK play on this adapter took (SDK.md §11.1). */
+    private var playTookMs: Long? = null
     private var catchingUp = false
     private var catchUps = 0L
     private var playerState = PlayerState.IDLE
@@ -856,6 +859,7 @@ public class WatchParty<T> internal constructor(
             release()
             lastSeekAtMs = null
             seekTookMs = null
+            playTookMs = null
         }
         adapter = player
         attachedRef = ref
@@ -1105,6 +1109,7 @@ public class WatchParty<T> internal constructor(
                 nudging = nudging,
                 sinceSeekMs = lastSeekAtMs?.let { clock.nowMs() - it },
                 seekTookMs = seekTookMs,
+                playTookMs = playTookMs,
                 catchingUp = catchingUp,
                 catchUps = catchUps,
             ),
@@ -1123,8 +1128,12 @@ public class WatchParty<T> internal constructor(
                 }
                 is StepAction.Seek -> seekCommand(player, action.positionMs)
                 StepAction.Play -> command(player) {
+                    // Timed from the call to its return: a play that returns on the attached adapter sets the play
+                    // duration (SDK.md §11.1).
+                    val at = clock.nowMs()
                     try {
                         play()
+                        if (this === adapter) playTookMs = clock.nowMs() - at
                     } catch (e: Exception) {
                         if (e is CancellationException) currentCoroutineContext().ensureActive()
                         refusedToPlay(this, e)
@@ -1623,6 +1632,7 @@ public class WatchParty<T> internal constructor(
         away = false
         lastSeekAtMs = null
         seekTookMs = null
+        playTookMs = null
         endCatchUp()
         stepWanted = false
         playerState = PlayerState.IDLE

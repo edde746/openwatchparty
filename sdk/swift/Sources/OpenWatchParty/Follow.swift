@@ -50,6 +50,8 @@ struct StepInput {
     var sinceSeekMs: Int64?
     /// How long the last SDK seek on this adapter took (SDK.md §11.1); nil when none finished.
     var seekTookMs: Int64?
+    /// How long the last SDK play on this adapter took (SDK.md §11.1); nil when none finished.
+    var playTookMs: Int64?
     /// The catch-up state the previous step returned.
     var catchingUp: Bool
     var catchUps: Int64
@@ -79,7 +81,9 @@ func reconcile(_ input: StepInput) -> StepOutput {
     var actions: [StepAction] = []
     if input.phase == .idle { return StepOutput(actions: actions, nudging: false, playInMs: nil) }
     let took = input.seekTookMs ?? 0
-    let lead = min(Owp.seekLeadMaxMs, took + max(Owp.seekLeadMs, took / 4))
+    let play = input.playTookMs ?? 0
+    // The catch-up lands where the room will be once the seek has landed and the player has started.
+    let lead = min(Owp.seekLeadMaxMs, took + play + max(Owp.seekLeadMs, (took + play) / 4))
     let cooled = input.sinceSeekMs.map { $0 >= seekCooldown(catchUps: input.catchUps, took: took) } ?? true
     let end = input.playerDurationMs.flatMap { $0 > 0 ? max(0, $0 - Owp.endMarginMs) : nil }
     func clamp(_ x: Int64) -> Int64 {
@@ -122,14 +126,19 @@ func reconcile(_ input: StepInput) -> StepOutput {
         return StepOutput(actions: actions, nudging: false, playInMs: nil)
     }
     let drift = input.playerPositionMs - target
-    // A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+    // A catch-up seek landed ahead: the paused player waits for the room to reach it, less the time the player takes to
+    // start, and then plays.
     if input.catchingUp && input.paused && drift > 0 && input.playerPositionMs <= input.durationMs + input.offsetMs {
-        let wait = Int64((Double(drift) / input.rate).rounded(.up))
+        let wait = Int64((Double(drift) / input.rate).rounded(.up)) - play
         if wait <= Owp.seekLeadMaxMs {
             setRate(input.rate)
-            return StepOutput(
-                actions: actions, nudging: false, playInMs: wait, catchingUp: true, catchUps: input.catchUps
-            )
+            if wait > 0 {
+                return StepOutput(
+                    actions: actions, nudging: false, playInMs: wait, catchingUp: true, catchUps: input.catchUps
+                )
+            }
+            actions.append(.play)
+            return StepOutput(actions: actions, nudging: false, playInMs: nil, catchUps: input.catchUps)
         }
     }
     if input.buffering {
@@ -176,7 +185,10 @@ func reconcile(_ input: StepInput) -> StepOutput {
     }
     setRate(want)
     if input.paused { actions.append(.play) }
-    return StepOutput(actions: actions, nudging: nudging, playInMs: nil, catchUps: far ? input.catchUps : 0)
+    // A catch-up has brought the player back only once it runs within the threshold.
+    return StepOutput(
+        actions: actions, nudging: nudging, playInMs: nil, catchUps: far || input.paused ? input.catchUps : 0
+    )
 }
 
 /// The seek cooldown (SDK.md §11.2): 2000 ms from the last seek's start, or after `Owp.catchUpRetries` catch-ups in a

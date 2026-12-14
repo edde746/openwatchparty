@@ -180,6 +180,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var lastSeekAtMs: Int64?
     /// How long the last SDK seek on this adapter took (SDK.md §11.1).
     private var seekTookMs: Int64?
+    /// How long the last SDK play on this adapter took (SDK.md §11.1).
+    private var playTookMs: Int64?
     private var catchingUp = false
     private var catchUps: Int64 = 0
     private var playerState = PlayerState.idle
@@ -866,6 +868,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             release()
             lastSeekAtMs = nil
             seekTookMs = nil
+            playTookMs = nil
         }
         adapter = player
         attachedRef = ref
@@ -1079,6 +1082,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             nudging: nudging,
             sinceSeekMs: lastSeekAtMs.map { clock.nowMs() - $0 },
             seekTookMs: seekTookMs,
+            playTookMs: playTookMs,
             catchingUp: catchingUp,
             catchUps: catchUps
         ))
@@ -1098,8 +1102,12 @@ public final class WatchParty<Ref: Equatable & Sendable> {
                 seekCommand(player, positionMs)
             case .play:
                 command(player) { [self] p in
+                    // Timed from the call to its return: a play that returns on the attached adapter sets the play
+                    // duration (SDK.md §11.1).
+                    let at = clock.nowMs()
                     do {
                         try await p.play()
+                        if p === adapter { playTookMs = clock.nowMs() - at }
                     } catch {
                         refusedToPlay(p, error)
                     }
@@ -1588,6 +1596,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         away = false
         lastSeekAtMs = nil
         seekTookMs = nil
+        playTookMs = nil
         endCatchUp()
         stepWanted = false
         playerState = .idle

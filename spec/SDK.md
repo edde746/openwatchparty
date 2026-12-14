@@ -125,7 +125,7 @@ These values are constants, not settings:
 |nudge|× 0.96 ahead, × 1.04 behind, until under 150 ms|§11|
 |seek threshold|2000 ms with rate control and 1000 ms without, or the adapter's seek accuracy when larger|§11|
 |held seek threshold|500 ms, or the adapter's seek accuracy when larger|§10, §11|
-|seek lead|the last seek's duration s + max(250, s / 4) ms, at most 10000 ms; 250 ms before any seek has finished|§11|
+|seek lead|t + max(250, t / 4) ms, at most 10000 ms, where t is the last seek's duration plus the last play's; 250 ms before any has finished|§11|
 |seek cooldown|2000 ms; after 3 catch-ups in a row, s + 5000 ms, doubling with each further catch-up to at most s + 30000 ms|§11|
 |catch-up wait|at most 10000 ms|§11|
 |end margin|1000 ms|§11|
@@ -882,6 +882,7 @@ A step reads these inputs:
 - whether the SDK is nudging
 - the milliseconds since the SDK last issued a seek on this adapter, on the local clock, or null when it never has
 - the seek duration below, or null when no seek has taught one
+- the play duration below, or null when no play has taught one
 - the catch-up state the previous step left: whether a catch-up is under way, and the count of catch-ups in a row
 
 #### Seek duration
@@ -894,6 +895,12 @@ The seek duration is how long the adapter takes to land a seek. The SDK times ea
 
 The duration belongs to the adapter, as the time of the last seek does: attaching another adapter clears both, and so does the start of a session.
 
+#### Play duration
+
+The play duration is how long the adapter takes to start playing. The SDK times each `play` a step issues on the attached adapter, on the local clock, from the moment the adapter's `play` is called to the moment it returns. A finished play sets the duration when it didn't throw and its adapter is still the attached one.
+
+Like the seek duration, the play duration belongs to the adapter: attaching another adapter clears it, and so does the start of a session.
+
 ### 11.2 The step
 
 A step compares the player with the room, and queues the commands that bring it back in line:
@@ -902,7 +909,9 @@ A step compares the player with the room, and queues the commands that bring it 
 if phase is idle: no action; nudging = false; catchingUp = false; catchUps = 0; stop.
 a      = the adapter's seek accuracy
 s      = the seek duration of §11.1, or 0 when null
-lead   = min(10000, s + max(250, floor(s / 4)))       # ms of relay time
+p      = the play duration of §11.1, or 0 when null
+t      = s + p                                        # from issuing the seek to the player running
+lead   = min(10000, t + max(250, floor(t / 4)))       # ms of relay time
 cooled = the SDK never seeked on this adapter, or issued its last seek ≥ cooldown ago, where
          cooldown = 2000 when catchUps < 3, else s + min(30000, 5000 × 2^(catchUps − 3))
 end    = adapter.durationMs − 1000 (at least 0) when the adapter knows a duration > 0, else none
@@ -930,10 +939,12 @@ if end exists and target ≥ end and position ≥ end:    # both at the local fi
 
 drift = position − target
 if catchingUp and the adapter is paused and drift > 0 and position ≤ durationMs + offsetMs:
-    wait = ceil(drift / rate)                         # the catch-up's wait
+    wait = ceil(drift / rate) − p                     # the catch-up's wait, less the time to start
     if wait ≤ 10000:
         setRate(rate) if it can set rates and |applied − rate| > 0.001
-        nudging = false; start the play timer for wait; stop.
+        nudging = false
+        if wait > 0: start the play timer for wait; stop.
+        play; catchingUp = false; stop.
 catchingUp = false
 if the adapter is buffering: no action; stop.
 
@@ -954,7 +965,7 @@ if far and cooled:                                    # a catch-up
     play                         if the adapter is paused and atEnd
     nudging = false; catchingUp = not atEnd; catchUps = catchUps + 1; stop.
 
-if not far: catchUps = 0
+if not far and the adapter isn't paused: catchUps = 0
 want = nudging ? rate × (drift > 0 ? 0.96 : 1.04) : rate
 setRate(want)                if it can set rates and |applied − want| > 0.001
 play                         if the adapter is paused
@@ -966,18 +977,18 @@ Actions run in the order pause, setRate, seek, play, each queued as §11.1 says.
 
 #### Catch-up
 
-A catch-up brings a running player that is too far from the room back to it. A seek takes time to land, and the room plays on meanwhile. So the catch-up seeks to where the room will be once the seek has landed, `lead` ms of relay time from now, and pauses the player there:
+A catch-up brings a running player that is too far from the room back to it. A seek takes time to land, a paused player takes time to start, and the room plays on meanwhile. So the catch-up seeks to where the room will be once the seek has landed and the player runs again, `lead` ms of relay time from now, and pauses the player there:
 
-- The lead is the last seek's duration plus a margin of a quarter of it, at least 250 ms. With no duration known yet, it is 250 ms.
-- A player that lands ahead waits paused, with the room's rate applied, and the play timer starts it when the room reaches it. It doesn't seek back.
-- A player that lands behind gets another catch-up when it is still past the seek threshold and cooled. That one leads by the duration of the seek that just landed late.
+- The lead is the last seek's duration plus the last play's, with a margin of a quarter of their sum, at least 250 ms. With no duration known yet, it is 250 ms.
+- A player that lands ahead waits paused, with the room's rate applied. The play timer issues `play` the play duration before the room reaches it, so that the player starts as the room arrives. It doesn't seek back.
+- A player that lands behind gets another catch-up when it is still past the seek threshold and cooled. That one leads by the durations that just made it late.
 - A landing at the end margin has nothing to wait for, so the player plays from there at once.
 
-So a player whose seeks take a steady time catches up in at most two seeks. The wait counts as a catch-up under way, so the player reports `loading`, never `buffering`, until it starts (§10.2).
+So a player whose seeks and starts take a steady time catches up in at most two seeks. The wait counts as a catch-up under way, so the player reports `loading`, never `buffering`, until its `play` is issued (§10.2).
 
-Each step re-evaluates the wait. The wait ends when the room reaches the player, when the player isn't paused, when the room holds, and when the player is further ahead than `durationMs + offsetMs` or than 10000 ms of waiting. A catch-up also ends, and its count starts over, on binding and unbinding, on `setOffset` and on a local `seek` command. A step that then finds the player too far away seeks it again at once, as far as the cooldown allows.
+Each step re-evaluates the wait. The wait ends with `play` once the room is within the play duration of the player. It ends without one when the room has reached the player, when the player isn't paused, when the room holds, and when the player is further ahead than `durationMs + offsetMs` or than 10000 ms of waiting. A catch-up also ends, and its count starts over, on binding and unbinding, on `setOffset` and on a local `seek` command. A step that then finds the player too far away seeks it again at once, as far as the cooldown allows.
 
-`catchUps` counts the catch-ups in a row that haven't brought the player within the seek threshold. After 3, the next one waits for the backoff in `cooled`, counted from the end of the last seek, while the player plays on and reports as usual. A player within the threshold, a held room and the player at its file's end set the count back to 0.
+`catchUps` counts the catch-ups in a row that haven't brought the player within the seek threshold. After 3, the next one waits for the backoff in `cooled`, counted from the end of the last seek, while the player plays on and reports as usual. A running player within the threshold, a held room and the player at its file's end set the count back to 0. A paused player within the threshold doesn't: its `play` may still take long enough to leave it behind.
 
 #### Seek accuracy
 

@@ -138,8 +138,8 @@ type Player struct {
 	SeekAccuracyMs int64   `json:"seekAccuracyMs,omitempty"`
 }
 
-// ReconcileIn is one step's input. SeekTookMs is how long the last SDK seek on the player took, or nil when none
-// finished; CatchingUp and CatchUps are the catch-up state the previous step returned.
+// ReconcileIn is one step's input. SeekTookMs and PlayTookMs are how long the last SDK seek and play on the player
+// took, or nil when none finished; CatchingUp and CatchUps are the catch-up state the previous step returned.
 type ReconcileIn struct {
 	Room        Room   `json:"room"`
 	DurationMs  int64  `json:"durationMs"`
@@ -149,6 +149,7 @@ type ReconcileIn struct {
 	Nudging     bool   `json:"nudging"`
 	SinceSeekMs *int64 `json:"sinceSeekMs"`
 	SeekTookMs  *int64 `json:"seekTookMs"`
+	PlayTookMs  *int64 `json:"playTookMs"`
 	CatchingUp  bool   `json:"catchingUp"`
 	CatchUps    int64  `json:"catchUps"`
 }
@@ -175,11 +176,15 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 	if r.Phase == "idle" {
 		return out
 	}
-	var took int64
+	var took, play int64
 	if in.SeekTookMs != nil {
 		took = *in.SeekTookMs
 	}
-	lead := min(seekLeadMaxMs, took+max(seekLeadMs, took/4))
+	if in.PlayTookMs != nil {
+		play = *in.PlayTookMs
+	}
+	// The catch-up lands where the room will be once the seek has landed and the player has started.
+	lead := min(seekLeadMaxMs, took+play+max(seekLeadMs, (took+play)/4))
 	cooldown := int64(seekCooldownMs)
 	if in.CatchUps >= catchUpRetries {
 		backoff := int64(catchUpBackoffMs)
@@ -245,17 +250,21 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 		return out
 	}
 	drift := p.PositionMs - target
-	// A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+	// A catch-up seek landed ahead: the paused player waits for the room to reach it, less the time the player takes to
+	// start, and then plays.
+	out.CatchUps = in.CatchUps
 	if in.CatchingUp && p.Paused && drift > 0 && p.PositionMs <= in.DurationMs+in.OffsetMs {
-		if wait := int64(math.Ceil(float64(drift) / rate)); wait <= seekLeadMaxMs {
+		if wait := int64(math.Ceil(float64(drift)/rate)) - play; wait <= seekLeadMaxMs {
 			setRate(rate)
-			out.PlayInMs = new(wait)
-			out.CatchingUp = true
-			out.CatchUps = in.CatchUps
+			if wait > 0 {
+				out.PlayInMs = new(wait)
+				out.CatchingUp = true
+				return out
+			}
+			out.Actions = append(out.Actions, Action{Do: "play"})
 			return out
 		}
 	}
-	out.CatchUps = in.CatchUps
 	if p.Buffering {
 		out.Nudging = nudging
 		return out
@@ -294,7 +303,8 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 		out.CatchUps = in.CatchUps + 1
 		return out
 	}
-	if !far {
+	// A catch-up has brought the player back only once it runs within the threshold.
+	if !far && !p.Paused {
 		out.CatchUps = 0
 	}
 	want := rate

@@ -725,6 +725,62 @@ func reconcileTable() Table {
 		in.Player.PositionMs = 69000
 		in.CatchUps = 5
 	})
+
+	// A player that takes long to start: a catch-up leads by the last play's duration too, and plays that much before
+	// the room reaches it.
+	played := func(in *ReconcileIn, ms int64) { in.PlayTookMs = new(ms) }
+	add("slow start: the lead adds the last play's duration", func(in *ReconcileIn) {
+		in.Player.PositionMs = 67000
+		took(in, 500)
+		played(in, 3000)
+	})
+	add("slow start: the lead adds a quarter of the seek and play together", func(in *ReconcileIn) {
+		in.Player.PositionMs = 67000
+		took(in, 2000)
+		played(in, 2000)
+	})
+	add("slow start: the wait ends the play's duration early", func(in *ReconcileIn) {
+		in.Player.Paused = true
+		in.Player.PositionMs = 73875
+		in.CatchingUp = true
+		in.CatchUps = 1
+		played(in, 3000)
+	})
+	add("slow start: within the play's duration of the room it plays at once", func(in *ReconcileIn) {
+		in.Player.Paused = true
+		in.Player.PositionMs = 72999
+		in.CatchingUp = true
+		in.CatchUps = 1
+		played(in, 3000)
+	})
+	add("slow start: exactly the play's duration ahead plays", func(in *ReconcileIn) {
+		in.Player.Paused = true
+		in.Player.PositionMs = 73000
+		in.CatchingUp = true
+		in.CatchUps = 1
+		played(in, 3000)
+	})
+	add("slow start: at room rate 2 the wait counts the play in relay time", func(in *ReconcileIn) {
+		in.Room.Rate = 2
+		in.Player.Rate = 2
+		in.ServerNowMs = at + 5000
+		in.Player.Paused = true
+		in.Player.PositionMs = 77000
+		in.CatchingUp = true
+		in.CatchUps = 1
+		played(in, 3000)
+	})
+	add("slow start: a paused player in the threshold keeps the count", func(in *ReconcileIn) {
+		in.Player.Paused = true
+		in.Player.PositionMs = 69900
+		in.CatchUps = 2
+		played(in, 3000)
+	})
+	add("slow start: a running player in the threshold ends the count", func(in *ReconcileIn) {
+		in.Player.PositionMs = 69900
+		in.CatchUps = 2
+		played(in, 3000)
+	})
 	return t
 }
 

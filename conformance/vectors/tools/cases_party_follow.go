@@ -985,6 +985,47 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §11.1, §11.2: p1 seeks in 500 ms and takes 3000 ms to start. Paused 10250 ms behind, its first catch-up
+	// lands 250 ms behind at local 750 and plays; the play returns at 3750, 3250 ms behind, and that paused reading
+	// didn't end the count. The second catch-up leads by 500 + 3000 + 875 ms, to 618125, lands at once, and waits
+	// 4375 − 3000 ms: the play goes out at 5125, 3000 ms before the room reaches p1, and p1 starts in step at 8125.
+	// No further catch-up follows.
+	{
+		tr := newTrace("catch-up: a player that takes 3000 ms to start plays that much early and stays in step", setup())
+		tr.guestFollowing("host", false)
+		tr.do(hold("p1"), out{})
+		tr.do(player("p1", "positionMs", 600_000, "paused", true), out{})
+		tr.do(call("playerChanged"), out{
+			Command: objs(cmd("p1", "seek", "positionMs", 610_500)),
+			State:   state("player", "loading"),
+		})
+		tr.do(advance(250), out{Send: objs(tr.status(2, "loading", m500))})
+		tr.do(advance(250), out{})
+		tr.do(hold("p1"), out{})
+		tr.do(finish("p1"), out{
+			Command: objs(cmd("p1", "play")),
+			Send:    objs(tr.status(2, "ready", m500)),
+			State:   state("player", "ready"),
+		})
+		tr.do(advance(3000), out{})
+		tr.do(finish("p1"), out{
+			Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 618_125)),
+			Send:    objs(tr.status(2, "loading", m500)),
+			State:   state("player", "loading"),
+		})
+		tr.do(advance(1374), out{})
+		tr.do(hold("p1"), out{})
+		tr.do(advance(1), out{
+			Command: objs(cmd("p1", "play")),
+			Send:    objs(tr.status(2, "ready", m500)),
+			State:   state("player", "ready"),
+		})
+		tr.do(advance(3000), out{})
+		tr.do(finish("p1"), out{State: state("roomPositionMs", 618_125)})
+		tr.do(advance(5000), out{})
+		add(tr)
+	}
+
 	// SDK.md §11.2, §13: setOffset ends a catch-up: p1, waiting 3125 ms ahead, is 8125 ms ahead of the new target and
 	// plays at once, since its last seek is within the cooldown; the tick at 4500 seeks it back with the lead of that
 	// last seek, which took 0 ms.

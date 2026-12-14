@@ -27,6 +27,8 @@ export interface StepInput {
   sinceSeekMs: number | null;
   /** How long the last SDK seek on this player took; null when none finished (SDK.md §11.1). */
   seekTookMs: number | null;
+  /** How long the last SDK play on this player took; null when none finished (SDK.md §11.1). */
+  playTookMs: number | null;
   /** The catch-up state the previous step returned. */
   catchingUp: boolean;
   catchUps: number;
@@ -102,7 +104,9 @@ export function reconcile(input: StepInput): StepResult {
   const rate = room.rate;
   const accuracy = player.seekAccuracyMs;
   const took = input.seekTookMs ?? 0;
-  const lead = Math.min(SEEK_LEAD_MAX_MS, took + Math.max(SEEK_LEAD_MS, Math.floor(took / 4)));
+  const play = input.playTookMs ?? 0;
+  // The catch-up lands where the room will be once the seek has landed and the player has started.
+  const lead = Math.min(SEEK_LEAD_MAX_MS, took + play + Math.max(SEEK_LEAD_MS, Math.floor((took + play) / 4)));
   const cooled = input.sinceSeekMs === null || input.sinceSeekMs >= cooldown(input.catchUps, took);
   const setRate = (want: number) => {
     if (player.canSetRate && Math.abs(player.rate - want) > RATE_EPSILON) {
@@ -129,18 +133,22 @@ export function reconcile(input: StepInput): StepResult {
     return out;
   }
   const drift = player.positionMs - target;
-  // A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+  // A catch-up seek landed ahead: the paused player waits for the room to reach it, less the time the player takes to
+  // start, and then plays.
+  out.catchUps = input.catchUps;
   if (input.catchingUp && player.paused && drift > 0 && player.positionMs <= input.durationMs + input.offsetMs) {
-    const wait = Math.ceil(drift / rate);
+    const wait = Math.ceil(drift / rate) - play;
     if (wait <= SEEK_LEAD_MAX_MS) {
       setRate(rate);
-      out.playInMs = wait;
-      out.catchingUp = true;
-      out.catchUps = input.catchUps;
+      if (wait > 0) {
+        out.playInMs = wait;
+        out.catchingUp = true;
+      } else {
+        out.actions.push({ do: "play" });
+      }
       return out;
     }
   }
-  out.catchUps = input.catchUps;
   if (player.buffering) {
     out.nudging = nudging;
     return out;
@@ -175,7 +183,8 @@ export function reconcile(input: StepInput): StepResult {
     out.catchUps = input.catchUps + 1;
     return out;
   }
-  if (!far) out.catchUps = 0;
+  // A catch-up has brought the player back only once it runs within the threshold.
+  if (!far && !player.paused) out.catchUps = 0;
   setRate(nudging ? rate * (drift > 0 ? 1 - NUDGE : 1 + NUDGE) : rate);
   if (player.paused) out.actions.push({ do: "play" });
   out.nudging = nudging;

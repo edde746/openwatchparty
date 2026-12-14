@@ -110,6 +110,7 @@ const runners: Record<string, (input: Json) => Json | Promise<Json>> = {
       nudging: input.nudging,
       sinceSeekMs: input.sinceSeekMs,
       seekTookMs: input.seekTookMs,
+      playTookMs: input.playTookMs,
       catchingUp: input.catchingUp,
       catchUps: input.catchUps,
     });

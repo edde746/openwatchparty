@@ -56,6 +56,8 @@ internal class StepInput(
     val sinceSeekMs: Long?,
     /** How long the last SDK seek on this adapter took (SDK.md §11.1); null when none finished. */
     val seekTookMs: Long?,
+    /** How long the last SDK play on this adapter took (SDK.md §11.1); null when none finished. */
+    val playTookMs: Long?,
     /** The catch-up state the previous step returned. */
     val catchingUp: Boolean,
     val catchUps: Long,
@@ -88,7 +90,9 @@ internal fun reconcile(input: StepInput): StepOutput {
     val actions = mutableListOf<StepAction>()
     if (input.phase == Phase.IDLE) return StepOutput(actions, nudging = false, playInMs = null)
     val took = input.seekTookMs ?: 0L
-    val lead = minOf(Owp.SEEK_LEAD_MAX_MS, took + maxOf(Owp.SEEK_LEAD_MS, took / 4))
+    val play = input.playTookMs ?: 0L
+    // The catch-up lands where the room will be once the seek has landed and the player has started.
+    val lead = minOf(Owp.SEEK_LEAD_MAX_MS, took + play + maxOf(Owp.SEEK_LEAD_MS, (took + play) / 4))
     val cooled = input.sinceSeekMs == null || input.sinceSeekMs >= seekCooldown(input.catchUps, took)
     val end = input.playerDurationMs?.takeIf { it > 0 }?.let { maxOf(0L, it - Owp.END_MARGIN_MS) }
     fun clamp(x: Long): Long = maxOf(0L, x).let { if (end != null) minOf(it, end) else it }
@@ -123,12 +127,15 @@ internal fun reconcile(input: StepInput): StepOutput {
         return StepOutput(actions, nudging = false, playInMs = null)
     }
     val drift = input.playerPositionMs - target
-    // A catch-up seek landed ahead: the paused player waits for the room to reach it, then starts on the play timer.
+    // A catch-up seek landed ahead: the paused player waits for the room to reach it, less the time the player takes to
+    // start, and then plays.
     if (input.catchingUp && input.paused && drift > 0 && input.playerPositionMs <= input.durationMs + input.offsetMs) {
-        val wait = ceil(drift.toDouble() / input.rate).toLong()
+        val wait = ceil(drift.toDouble() / input.rate).toLong() - play
         if (wait <= Owp.SEEK_LEAD_MAX_MS) {
             setRate(input.rate)
-            return StepOutput(actions, nudging = false, playInMs = wait, catchingUp = true, catchUps = input.catchUps)
+            if (wait > 0) return StepOutput(actions, nudging = false, playInMs = wait, catchingUp = true, catchUps = input.catchUps)
+            actions += StepAction.Play
+            return StepOutput(actions, nudging = false, playInMs = null, catchUps = input.catchUps)
         }
     }
     if (input.buffering) return StepOutput(actions, nudging = nudging, playInMs = null, catchUps = input.catchUps)
@@ -168,7 +175,8 @@ internal fun reconcile(input: StepInput): StepOutput {
     }
     setRate(want)
     if (input.paused) actions += StepAction.Play
-    return StepOutput(actions, nudging = nudging, playInMs = null, catchUps = if (far) input.catchUps else 0)
+    // A catch-up has brought the player back only once it runs within the threshold.
+    return StepOutput(actions, nudging = nudging, playInMs = null, catchUps = if (far || input.paused) input.catchUps else 0)
 }
 
 /**

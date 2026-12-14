@@ -118,9 +118,9 @@ func TestReconcileBands(t *testing.T) {
 	}
 }
 
-// A catch-up seek leads by the last seek's duration plus max(250, a quarter of it), at most 10000 ms, and the paused
-// player then waits ceil(drift / rate) ms for the room; after three catch-ups in a row the cooldown is the last seek's
-// duration plus 5000 ms, doubling to at most 30000 ms.
+// A catch-up seek leads by the last seek's and play's durations plus max(250, a quarter of them), at most 10000 ms, and
+// the paused player then waits ceil(drift / rate) ms less the play's duration for the room; after three catch-ups in a
+// row the cooldown is the last seek's duration plus 5000 ms, doubling to at most 30000 ms.
 func TestReconcileCatchUp(t *testing.T) {
 	in := func(drift int64, took *int64) ReconcileIn {
 		return ReconcileIn{
@@ -153,6 +153,35 @@ func TestReconcileCatchUp(t *testing.T) {
 	wait.Room.Rate, wait.ServerNowMs = 0.5, 200000
 	if got := Reconcile(wait); len(got.Actions) != 0 || got.PlayInMs == nil || *got.PlayInMs != 1250 || !got.CatchingUp {
 		t.Errorf("wait at rate 0.5: %+v", got)
+	}
+	// A play that takes 3000 ms: the lead adds it, and the wait ends that much early, playing at once once within it.
+	slow := in(-5000, new(int64(500)))
+	slow.PlayTookMs = new(int64(3000))
+	if got := Reconcile(slow); seekTo(got) != 104375 {
+		t.Errorf("lead with a 3000 ms play: %+v", got)
+	}
+	for _, c := range []struct {
+		drift, playIn int64
+		play          bool
+	}{{4375, 1375, false}, {3001, 1, false}, {3000, 0, true}, {1, 0, true}} {
+		w := in(c.drift, nil)
+		w.Player.Paused, w.CatchingUp, w.CatchUps, w.PlayTookMs = true, true, 1, new(int64(3000))
+		got := Reconcile(w)
+		played := len(got.Actions) == 1 && got.Actions[0].Do == "play"
+		if played != c.play || (c.playIn > 0) != (got.PlayInMs != nil) || (got.PlayInMs != nil && *got.PlayInMs != c.playIn) ||
+			got.CatchUps != 1 || got.CatchingUp == c.play {
+			t.Errorf("wait %d ms ahead with a 3000 ms play: %+v", c.drift, got)
+		}
+	}
+	// Only a running player within the threshold ends the count; a paused one plays and keeps it.
+	paused := in(-100, nil)
+	paused.Player.Paused, paused.CatchUps = true, 2
+	if got := Reconcile(paused); got.CatchUps != 2 {
+		t.Errorf("paused within the threshold: %+v", got)
+	}
+	paused.Player.Paused = false
+	if got := Reconcile(paused); got.CatchUps != 0 {
+		t.Errorf("running within the threshold: %+v", got)
 	}
 	for _, c := range []struct {
 		catchUps, since int64

@@ -144,6 +144,9 @@ final class WatchParty<T> {
 
   /// How long the last SDK seek on this adapter took (SDK.md §11.1).
   int? _seekTookMs;
+
+  /// How long the last SDK play on this adapter took (SDK.md §11.1).
+  int? _playTookMs;
   var _catchingUp = false;
   var _catchUps = 0;
   var _stepWanted = false;
@@ -915,9 +918,10 @@ final class WatchParty<T> {
     } else {
       if (previous != null) _release(previous);
       _unbind();
-      // The seek cooldown and duration belong to the adapter: only another one starts without them (SDK.md §11.2).
+      // The seek cooldown and the durations belong to the adapter: only another one starts without them (SDK.md §11).
       _lastSeekAt = null;
       _seekTookMs = null;
+      _playTookMs = null;
       lane = _lanes[player] ??= _Lane(player);
       if (_released.remove(lane)) _settleReleased();
     }
@@ -1149,6 +1153,7 @@ final class WatchParty<T> {
       nudging: _nudging,
       sinceSeekMs: lastSeekAt == null ? null : now - lastSeekAt,
       seekTookMs: _seekTookMs,
+      playTookMs: _playTookMs,
       catchingUp: _catchingUp,
       catchUps: _catchUps,
     );
@@ -1170,7 +1175,7 @@ final class WatchParty<T> {
         case PauseAction():
           _command(lane, (p) => p.pause());
         case PlayAction():
-          _command(lane, (p) => _play(p, binding));
+          _command(lane, (_) => _play(lane, binding));
         case SetRateAction(:final rate):
           _appliedRate = rate;
           _command(lane, (p) => p.setRate(rate));
@@ -1180,12 +1185,16 @@ final class WatchParty<T> {
     }
   }
 
-  /// A step's `play` on the adapter bound by [binding]. When it throws and the player still reads paused while that
-  /// binding holds and the room plays, the player refused to start: blocked, with one [PlayBlockedEvent] (SDK.md
+  /// A step's `play` on [lane]'s adapter, bound by [binding], timed from the call to its return: one that returns on
+  /// the attached adapter sets the play duration (SDK.md §11.1). When it throws and the player still reads paused while
+  /// that binding holds and the room plays, the player refused to start: blocked, with one [PlayBlockedEvent] (SDK.md
   /// §10.2).
-  Future<void> _play(PlayerAdapter player, int binding) async {
+  Future<void> _play(_Lane lane, int binding) async {
+    final player = lane.adapter;
+    final at = _nowMs();
     try {
       await player.play();
+      if (identical(lane, _attached?.lane)) _playTookMs = _nowMs() - at;
     } on Object catch (error) {
       if (_blocked || !_bound || binding != _binding || _room?.phase != Phase.playing || !player.paused) return;
       _blocked = true;
@@ -1585,6 +1594,7 @@ final class WatchParty<T> {
     _endCatchUp();
     _lastSeekAt = null;
     _seekTookMs = null;
+    _playTookMs = null;
     _stepWanted = false;
     _lastStatus = null;
     _lastStatusAt = null;

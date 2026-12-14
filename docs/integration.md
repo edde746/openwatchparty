@@ -147,7 +147,7 @@ The player adapter is how the SDK reads your player's state and sends it command
 Each kind of member has one rule:
 
 - Reads, such as `positionMs` and `paused`, must be cheap and synchronous.
-- Commands, such as `play` and `seek`, must either finish or throw. `seek` finishes once the player shows the new position: the SDK times it, and leads its catch-up seeks by that time.
+- Commands, such as `play` and `seek`, must either finish or throw. `seek` finishes once the player shows the new position, and `play` once the player is playing. The SDK times both, and leads its catch-up seeks by those times.
 
 Two optional members tune how the SDK follows the room:
 

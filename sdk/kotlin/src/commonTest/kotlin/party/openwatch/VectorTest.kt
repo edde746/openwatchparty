@@ -116,6 +116,7 @@ class VectorTest {
                 nudging = case.input["nudging"].bool(),
                 sinceSeekMs = case.input["sinceSeekMs"].longOrNull(),
                 seekTookMs = case.input["seekTookMs"].longOrNull(),
+                playTookMs = case.input["playTookMs"].longOrNull(),
                 catchingUp = case.input["catchingUp"].bool(),
                 catchUps = case.input["catchUps"].long(),
             ),
