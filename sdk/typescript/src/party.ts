@@ -133,6 +133,9 @@ export class WatchParty<T = unknown> {
   readonly #random: () => number;
   readonly #stateListeners = new Set<(state: PartyState<T>) => void>();
   readonly #eventListeners = new Set<(event: PartyEvent) => void>();
+  // Listener calls not yet made, in order, and whether #deliver is making them.
+  readonly #notices: (() => void)[] = [];
+  #delivering = false;
   #state: PartyState<T>;
   #closed = false;
 
@@ -701,11 +704,14 @@ export class WatchParty<T = unknown> {
     }
     this.#reset();
     this.#endReason = null;
-    this.#attempt = new AbortController();
+    const attempt = new AbortController();
+    this.#attempt = attempt;
     this.#attemptLinks = [];
     this.#connection = "connecting";
     this.#publish();
-    return this.#attempt.signal;
+    // A listener may have cancelled the attempt already.
+    if (attempt.signal.aborted) throw CANCELLED;
+    return attempt.signal;
   }
 
   #failAttempt(signal: AbortSignal): void {
@@ -1614,12 +1620,25 @@ export class WatchParty<T = unknown> {
     const changed = Object.entries(next).some(([k, v]) => prev[k] !== v);
     if (!changed) return;
     this.#state = next;
-    for (const listener of [...this.#stateListeners]) call(listener, next);
+    for (const listener of [...this.#stateListeners]) this.#notices.push(() => call(listener, next));
+    this.#deliver();
   }
 
   #emit(event: PartyEvent): void {
     Object.freeze(event);
-    for (const listener of [...this.#eventListeners]) call(listener, event);
+    for (const listener of [...this.#eventListeners]) this.#notices.push(() => call(listener, event));
+    this.#deliver();
+  }
+
+  /**
+   * Calls the queued listeners in order. A listener that makes the party publish or emit again doesn't interrupt the
+   * delivery in progress: the newer value reaches every listener after the current one has reached them all.
+   */
+  #deliver(): void {
+    if (this.#delivering) return;
+    this.#delivering = true;
+    for (let notice = this.#notices.shift(); notice !== undefined; notice = this.#notices.shift()) notice();
+    this.#delivering = false;
   }
 }
 

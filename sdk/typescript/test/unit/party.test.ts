@@ -667,3 +667,26 @@ test("while the user drags the seek bar, attachVideo sends one seek per 250 ms, 
   assert.deepEqual(seeks(), [10_000, 14_000, 18_000]);
   party.leave();
 });
+
+test("a state listener that leaves on connecting makes create reject with cancelled and opens no socket", async () => {
+  const { party, sockets } = setup();
+  party.on("state", (s) => {
+    if (s.connection === "connecting") party.leave();
+  });
+  await assert.rejects(party.create(), { code: "cancelled" });
+  assert.equal(sockets.length, 0);
+  assert.equal(party.state.connection, "idle");
+});
+
+test("a listener that changes the state while being notified doesn't leave a later listener on the older state", async () => {
+  const { party, sockets } = await partyWithMedia();
+  party.on("state", (s) => {
+    if (s.room?.rev === 3 && s.offsetMs === 0) party.setOffset(200);
+  });
+  const offsets: number[] = [];
+  party.on("state", (s) => offsets.push(s.offsetMs));
+  sockets[0]!.deliver({ type: "room", ...joinedMessage().room, rev: 3, epoch: 1, phase: "paused", positionMs: 5000 });
+  assert.deepEqual(offsets, [0, 200]);
+  assert.equal(party.state.offsetMs, 200);
+  party.leave();
+});
