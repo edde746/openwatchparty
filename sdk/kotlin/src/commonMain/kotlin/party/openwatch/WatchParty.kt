@@ -527,7 +527,8 @@ public class WatchParty<T> internal constructor(
         resumeWindow?.cancel()
         resumeWindow = null
         if (resumed && previous != null) participantEvents(previous, joined.room)
-        if (!resumed || joined.room.epoch != epoch) {
+        // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
+        if (!resumed || joined.room.epoch != epoch || joined.media != media) {
             pendingSetMedia = null
             newEpoch(joined.room.epoch, joined.media)
         }

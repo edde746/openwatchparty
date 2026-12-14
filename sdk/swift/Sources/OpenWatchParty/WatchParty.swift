@@ -542,7 +542,13 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         resumeWindow?.cancel()
         resumeWindow = nil
         if resumed, let previous { participantEvents(previous, joined.room) }
-        if !resumed || joined.room.epoch != epoch {
+        // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
+        let sameMedia = switch (joined.media, media) {
+        case (nil, nil): true
+        case let (received?, had?): received.sameDescriptor(as: had)
+        default: false
+        }
+        if !resumed || joined.room.epoch != epoch || !sameMedia {
             pendingSetMedia = nil
             newEpoch(joined.room.epoch, joined.media)
         }

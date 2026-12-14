@@ -460,7 +460,8 @@ final class WatchParty<T> {
     _connection = Connection.connected;
     _lastStatus = null;
     _lastStatusAt = null;
-    final newEpoch = !resumed || joined.room.epoch != _epoch;
+    // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
+    final newEpoch = !resumed || joined.room.epoch != _epoch || joined.media != _media;
     _epoch = joined.room.epoch;
     if (newEpoch) _newEpoch(joined.media);
     // A `setMedia` still pending after a same-epoch resume never reached the room (SDK.md §14): as host the party

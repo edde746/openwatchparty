@@ -644,6 +644,54 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §7.3, §9.1, §13, §14, SPEC.md §14: a relay restored from an older state can number other media's epoch as
+	// the one the party had. A reconnect's joined with the same epoch 2 but Ronin instead of Heat runs a new epoch as
+	// another number would: the offset goes back to 0, the choice clears, the bound adapter unbinds and pauses once,
+	// and a search starts.
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a reconnect's joined with the same epoch but other media runs a new epoch", s)
+		tr.guestFollowing("host", false)
+		tr.do(drop(1006), rsReconnecting())
+		tr.do(call("setOffset", "ms", 100), out{State: state("offsetMs", 100)})
+		tr.rsAttempt(250, trURL)
+		back := newRoom(9, tr.relayNow(), ben.reported("loading", matchOf("matched", 0)),
+			ann.reported("ready", matchOf("matched", 500)))
+		back.Epoch, back.Phase = 2, "paused"
+		tr.do(recv(joinedMsg("ann", back, rsRonin(), tr.relayNow())), out{
+			Command:  objs(cmd("p1", "pause")),
+			Resolver: objs(o("resolve", "Ronin")),
+			Send:     objs(tr.status(2, "loading", matchOf("searching"))),
+			State: state("connection", "connected", "room", 9, "media", "Ronin", "offsetMs", 0,
+				"match", matchOf("searching"), "choice", nil, "candidates", objs(), "player", "loading"),
+		})
+		tr.do(o("answer", objs()), out{State: state("match", matchOf("unavailable"), "player", "idle")})
+		tr.do(advance(250), out{Send: objs(tr.status(2, "idle", matchOf("unavailable")))})
+		add(tr)
+	}
+
+	// SDK.md §7.3, §9.1, §10.2, §14, SPEC.md §14: null media differs from any descriptor. A reconnect's joined with the
+	// same epoch 2 and no media runs a new epoch: match becomes null, the bound adapter unbinds and pauses once, and
+	// the player is idle.
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a reconnect's joined with the same epoch and no media runs a new epoch", s)
+		tr.guestFollowing("host", false)
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		back := newRoom(9, tr.relayNow(), ben, ann.reported("ready", matchOf("matched", 500)))
+		back.Epoch = 2
+		tr.do(recv(joinedMsg("ann", back, nil, tr.relayNow())), out{
+			Command: objs(cmd("p1", "pause")),
+			Send:    objs(tr.status(2, "idle", nil)),
+			State: state("connection", "connected", "room", 9, "media", nil, "match", nil, "choice", nil,
+				"player", "idle"),
+		})
+		add(tr)
+	}
+
 	// SDK.md §5, §7.3, §10.2, §10.3, §11.1, §11.2, §14: with a round trip of 1000 ms, relay time is known from local
 	// 1000. While reconnecting the tick and playerChanged() still step on the last snapshot and the old clock (a
 	// 600 ms drift nudges at 0.96; at 1500 and 2000 the drift stays above 150 ms). The attempt's joined (the room

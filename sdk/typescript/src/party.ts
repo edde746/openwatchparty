@@ -875,7 +875,10 @@ export class WatchParty<T = unknown> {
     const before = this.#room;
     this.#room = joined.room;
     let resend: Record<string, unknown> | null = null;
-    if (!resumed || joined.room.epoch !== this.#epoch) {
+    // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
+    const had = this.#media;
+    const sameMedia = joined.media === null || had === null ? joined.media === had : mediaEquals(joined.media, had);
+    if (!resumed || joined.room.epoch !== this.#epoch || !sameMedia) {
       this.#epoch = joined.room.epoch;
       this.#media = joined.media;
       this.#pendingSetMedia = false;

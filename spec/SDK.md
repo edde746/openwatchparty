@@ -346,7 +346,7 @@ On `joined`, the SDK goes through these steps in order:
 
 1. It keeps what a resume under §14 needs: the relay URL, the code, the peer ID and the token.
 2. It accepts the snapshot as the `room` baseline of §8, at any `rev`.
-3. It handles the media and the epoch by §8–§9. After a reconnect, it does so only if the epoch changed, as §14 says.
+3. It handles the media and the epoch by §8–§9. After a reconnect, it does so only if the epoch or the media changed, as §14 says.
 4. It sends `status` as §10 describes.
 
 After a reconnect, the SDK also compares the participants with those from before the drop, for the events of §15. It then handles, in order, the messages that arrived before it switched to this connection.
@@ -519,7 +519,7 @@ Matching runs on every new epoch. A new epoch comes with:
 
 - an accepted `room` of another epoch, as §8 describes
 - a `joined` answering `create` or `join`
-- a reconnect's `joined`, only when its epoch differs, as §14 says
+- a reconnect's `joined`, only when its epoch or its media differs, as §14 says
 
 Each new epoch first cancels any matching, which means the resolver call and probes in flight, and ignores their results. It sets the offset of §13 to 0, sets `choice` and `mismatch` to null and empties `candidates`. What follows depends on the media.
 
@@ -801,7 +801,7 @@ So the SDK never commands a player that holds another file. An open that finishe
 
 #### Pending setMedia
 
-`setMedia` is pending from the call until one of these arrives: an accepted `room` with a new epoch, a `joined` with a new epoch, or an `error` with `re` `setMedia`. The call unbinds without a pause. A reconnect's `joined` with the same epoch sends it again or ends it, as §14 describes.
+`setMedia` is pending from the call until one of these arrives: an accepted `room` with a new epoch, a `joined` with a new epoch, or an `error` with `re` `setMedia`. The call unbinds without a pause. A reconnect's `joined` with the same epoch and media sends it again or ends it, as §14 describes.
 
 When it stops being pending, the SDK re-evaluates binding and steps. So a host may call `setMedia(media, ref)` and `attachPlayer(player, ref)` in either order.
 
@@ -1090,7 +1090,7 @@ A positive offset means the user's file is ahead, with extra footage before the 
 
 `setOffset(ms)` takes an integer from −604800000 to 604800000 inclusive. Anything else throws `invalid_message` and changes nothing. It needs neither a room nor media, and it works while idle or reconnecting. But a value set outside a room is reset by the next `joined`. It ends a catch-up of §11.2, so the step it runs corrects the player for the new offset at once.
 
-The offset becomes 0 on every new epoch, as §9.1 says. A resumed `joined` with the same epoch keeps it, and so does `resolveAgain()`.
+The offset becomes 0 on every new epoch, as §9.1 says. A resumed `joined` with the same epoch and media keeps it, and so does `resolveAgain()`.
 
 Apps that allow mismatched files SHOULD offer the offset control, with steps of 100 ms and 1 s, a reset, and the mismatch's `deltaMs` as a hint.
 
@@ -1129,13 +1129,13 @@ Once the attempt's `joined` has arrived, the relay has made its connection the p
 
 The resume window of §2 is 300000 ms, measured from the drop. When it passes, the party ends with `lost` and the error `unreachable`.
 
-On `joined`, the party is connected again and §7.3 applies. The media is handled as a new epoch only when its epoch changed.
+On `joined`, the party is connected again and §7.3 applies. The media is handled as a new epoch when its epoch changed, and also when its media differs from the party's. The two descriptors are compared as §9.1 compares own media, and null differs from any descriptor. A relay restored from an older state (`SPEC.md` §14) can number another file's epoch as the one the party had, and the media tells them apart.
 
 On `resume_failed` or `client_blocked`, the party ends with `lost` carrying that error. It never joins again on its own.
 
 ### A pending setMedia
 
-A `setMedia` still pending (§10.2) when a reconnect's `joined` has the epoch from before the drop never reached the room. If that snapshot lists this party as host, the SDK sends the same `setMedia` again right after the `status` of §7.3, and it stays pending. Otherwise it stops being pending.
+A `setMedia` still pending (§10.2) when a reconnect's `joined` has the epoch and media from before the drop never reached the room. If that snapshot lists this party as host, the SDK sends the same `setMedia` again right after the `status` of §7.3, and it stays pending. Otherwise it stops being pending.
 
 ### While reconnecting
 
