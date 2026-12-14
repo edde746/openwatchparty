@@ -58,25 +58,30 @@ final class Link {
     /// Closes the connection; `onClosed` isn't called.
     func close(_ code: Int = 1000) {
         if ended { return }
-        ended = true
-        stopTimers()
+        stop()
         socket.close(code: code)
     }
 
     private func end(_ code: Int?) {
-        ended = true
-        stopTimers()
+        let closed = onClosed
+        stop()
         socket.close(code: 1000)
-        onClosed(code)
+        closed(code)
     }
 
-    private func stopTimers() {
+    /// Stops the timers and the reader, and drops the callbacks: they hold this link and its party, which would
+    /// otherwise keep each other alive.
+    private func stop() {
+        ended = true
         silence?.cancel()
         silence = nil
         pinger?.cancel()
         pinger = nil
         reader?.cancel()
         reader = nil
+        onMessage = { _ in }
+        onPong = {}
+        onClosed = { _ in }
     }
 
     private func armSilence() {

@@ -45,6 +45,36 @@ struct SessionTests {
         #expect(last?.connection == .ended)
     }
 
+    @Test func aPartyIsFreedAfterItLeavesAndAfterTheRelayEndsIt() async throws {
+        for leaves in [true, false] {
+            let clock = VirtualClock()
+            let relay = FakeRelay(clock: clock)
+            weak var freed: WatchParty<String>?
+            do {
+                let party = try WatchParty<String>(
+                    relays: notFoundRelays(clock),
+                    client: "Test/1.0",
+                    name: "Ben",
+                    resolver: Resolver { _ in [] },
+                    connect: { try await relay.connect($0) },
+                    clock: clock,
+                    random: SeededRandom(seed: 1)
+                )
+                freed = party
+                let joining = Task { try await party.join("k7m-q2x") }
+                let socket = try await relay.nextSocket()
+                _ = try await socket.next("join")
+                socket.reply(joined(rev: 1))
+                try await joining.value
+                if leaves { party.leave() } else { socket.drop(4000) }
+                await clock.run()
+                #expect(party.state.connection == .ended)
+            }
+            await clock.run()
+            #expect(freed == nil, leaves ? "after leave()" : "after the relay replaced the connection")
+        }
+    }
+
     // MARK: Relay input (SDK.md §8)
 
     @Test func aRelayMessageOf32768BytesAndMoreIsAccepted() async throws {
