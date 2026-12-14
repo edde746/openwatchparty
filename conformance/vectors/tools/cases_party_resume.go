@@ -418,6 +418,46 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §7.4, §14, SPEC.md §16.1: after a reconnect attempt's joined, while its first clock sample is still 1000 ms
+	// away, the connection is the participant's: a close with status 4000 there ends the party as replaced at once,
+	// with no further attempt and no draw.
+	{
+		s := setup()
+		s.RttMs = 1000
+		s.Random = []float64{0}
+		tr := newTrace("a close with 4000 after a reconnect attempt's joined, before its clock sample, ends the party replaced", s)
+		room := tr.rsCreated()
+		tr.do(advance(1000), out{})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		room.Rev = 2
+		tr.do(recv(joinedMsg("ann", room, nil, tr.relayNow())), out{State: state("connection", "reconnecting", "room", 1)})
+		tr.do(drop(4000), rsEnded("replaced", nil))
+		tr.do(advance(300_000), out{})
+		add(tr)
+	}
+
+	// SDK.md §7.4, §14, SPEC.md §16.1: a valid closed after a reconnect attempt's joined, before its first clock sample,
+	// ends the party at once with its reason and closes that connection with 1000, without leave and without waiting
+	// for the sample or the connect timeout; no attempt follows.
+	{
+		s := setup()
+		s.RttMs = 1000
+		s.Random = []float64{0}
+		tr := newTrace("a closed after a reconnect attempt's joined, before its clock sample, ends the party with its reason at once", s)
+		room := tr.rsCreated()
+		tr.do(advance(1000), out{})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		room.Rev = 2
+		tr.do(recv(joinedMsg("ann", room, nil, tr.relayNow())), out{State: state("connection", "reconnecting", "room", 1)})
+		res := rsEnded("kicked", nil)
+		res.Net = objs(closed(1000))
+		tr.do(recv(o("type", "closed", "reason", "kicked")), res)
+		tr.do(advance(300_000), out{})
+		add(tr)
+	}
+
 	// SDK.md §7.1, §14: the default window is 300000 ms from the drop. Unanswered attempts fail at the connect timeout
 	// and wait floor(min(8000, 500 × 2^(n−1)) × 0.9990234375) after it: 499, 999, 1998, 3996 ms, then 7992 ms, never
 	// more than 8000. Attempt 18 starts at 289380 and fails at 299380; the next would start at 307372, so the party

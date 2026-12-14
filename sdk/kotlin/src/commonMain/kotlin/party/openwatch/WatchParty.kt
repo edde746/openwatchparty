@@ -441,7 +441,8 @@ public class WatchParty<T> internal constructor(
         link.onMessage = { m ->
             when {
                 done.isCompleted -> handle(link, m)
-                joined != null -> later += m
+                // After `joined` the connection is the participant's: a `closed` ends the party at once (SDK.md §14).
+                joined != null -> if (m is In.Closed) done.completeExceptionally(Ending(closedReason(m))) else later += m
                 m is In.Joined -> {
                     joined = m
                     finish()
@@ -456,7 +457,13 @@ public class WatchParty<T> internal constructor(
         }
         link.onPong = { finish() }
         link.onClosed = { code ->
-            if (!done.isCompleted) done.completeExceptionally(PartyException(PartyException.UNREACHABLE, "connection closed ($code)"))
+            done.completeExceptionally(
+                if (joined != null && code == CLOSE_REPLACED) {
+                    Ending(EndReason.REPLACED)
+                } else {
+                    PartyException(PartyException.UNREACHABLE, "connection closed ($code)")
+                },
+            )
         }
         val check: () -> Unit = { finish() }
         if (needClock != null) resumeCheck = check
@@ -558,13 +565,7 @@ public class WatchParty<T> internal constructor(
             is In.Error -> refused(message)
             is In.Closed -> {
                 link.close(1000)
-                end(
-                    when (message.reason) {
-                        "kicked" -> EndReason.KICKED
-                        "expired" -> EndReason.EXPIRED
-                        else -> EndReason.ENDED
-                    },
-                )
+                end(closedReason(message))
             }
             is In.Joined, is In.Pong, In.MalformedJoined -> {}
         }
@@ -1553,6 +1554,10 @@ public class WatchParty<T> internal constructor(
                 } catch (e: Exception) {
                     // Any other failure is a failed attempt; nothing may escape this loop and the party's scope.
                     next.close(1000)
+                    if (e is Ending) {
+                        if (myGeneration == generation) end(e.reason)
+                        return@launch
+                    }
                     val code = (e as? PartyException)?.code
                     if (code == PartyException.RESUME_FAILED || code == PartyException.CLIENT_BLOCKED) {
                         if (myGeneration == generation) end(EndReason.LOST, e)
@@ -1726,4 +1731,14 @@ public class WatchParty<T> internal constructor(
 
     /** [media] as this party last sent it in `setMedia`, and [choice], the app's file for it. */
     private class OwnMedia<T>(val media: Media, val choice: Candidate<T>)
+
+    /** A status 4000 or a `closed` after a resume attempt's `joined`: the party ends with [reason] (SDK.md §14). */
+    private class Ending(val reason: EndReason) : Exception()
+}
+
+/** The end reason of a `closed` (SDK.md §7.4). */
+private fun closedReason(message: In.Closed): EndReason = when (message.reason) {
+    "kicked" -> EndReason.KICKED
+    "expired" -> EndReason.EXPIRED
+    else -> EndReason.ENDED
 }

@@ -1117,11 +1117,13 @@ Each attempt connects to the URL the party joined on, starts a new clock and sen
 - a failed connection, HTTP 429 and 503 included
 - an open timeout
 - no answer in time, as §7.1 defines it
-- the connection closing before the switch
+- the connection closing before the switch, except with status 4000 after its `joined`
 - a malformed `joined` (§8)
 - any `error` other than `resume_failed` or `client_blocked`
 
 After a failed attempt, the SDK closes that connection with status 1000 and schedules the next attempt.
+
+Once the attempt's `joined` has arrived, the relay has made its connection the participant's (`SPEC.md` §7.3), though the SDK switches to it only later, as *While reconnecting* says. Two things on it end the party at once, since `SPEC.md` §16.1 forbids resuming after them. Status 4000 ends it as `replaced`. A `closed` ends it with its reason (§7.4), and the SDK closes the connection with status 1000. Only the other messages wait for the switch.
 
 ### Outcomes
 
@@ -1137,7 +1139,7 @@ A `setMedia` still pending (§10.2) when a reconnect's `joined` has the epoch fr
 
 ### While reconnecting
 
-While reconnecting, the SDK keeps stepping against the last snapshot and the old clock. It switches to the new connection's snapshot and clock together, once that connection has both `joined` and a clock sample. Commands throw `not_in_room`, as §12 says.
+While reconnecting, the SDK keeps stepping against the last snapshot and the old clock. It switches to the new connection's snapshot and clock together, once that connection has both `joined` and a clock sample. Commands throw `not_in_room`, as §12 says. A status 4000 or a `closed` on the new connection doesn't wait for the switch, as *Attempts* says.
 
 When the party ends while a resume attempt is under way, a connection that already sent `resume` is kept until its answer arrives or the connect timeout passes. A `joined` is then answered with `leave`, as §7.2 treats a cancelled `create` or `join`.
 

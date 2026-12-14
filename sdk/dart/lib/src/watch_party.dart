@@ -504,13 +504,7 @@ final class WatchParty<T> {
         case 'error':
           if (_relayError(message) case final error?) _onRefusal(error);
         case 'closed':
-          final reason = message.map['reason'];
-          if (reason is! String || reason.isEmpty) return;
-          _end(switch (reason) {
-            'kicked' => EndReason.kicked,
-            'expired' => EndReason.expired,
-            _ => EndReason.ended,
-          });
+          if (_closedReason(message) case final reason?) _end(reason);
       }
     } on Object {
       // A malformed `room` is dropped (SDK.md §8). Nothing thrown while handling a relay message reaches the app's
@@ -621,6 +615,8 @@ final class WatchParty<T> {
     final answer = Completer<JsonObject?>();
     final sampled = _resumeSampled = Completer<bool>();
     final early = <JsonObject>[];
+    // After `joined` the connection is the participant's: a status 4000 or a `closed` ends the party (SDK.md §14).
+    EndReason? ending;
     final timer = Timer(_connectTimeout, () {
       if (!answer.isCompleted) answer.complete(null);
       if (!sampled.isCompleted) sampled.complete(false);
@@ -629,7 +625,13 @@ final class WatchParty<T> {
       ..onMessage = (message) {
         final kind = message.map['type'];
         if (answer.isCompleted) {
-          early.add(message);
+          final reason = _closedReason(message);
+          if (reason == null) {
+            early.add(message);
+          } else {
+            ending ??= reason;
+            if (!sampled.isCompleted) sampled.complete(false);
+          }
         } else if (kind == 'joined' ||
             (kind == 'error' && message.map['re'] == 'resume' && _relayError(message) != null)) {
           answer.complete(message);
@@ -638,7 +640,8 @@ final class WatchParty<T> {
       ..onPong = () {
         if (conn.clock.best != null && !sampled.isCompleted) sampled.complete(true);
       }
-      ..onDrop = (_) {
+      ..onDrop = (code) {
+        if (answer.isCompleted && code == RelayConnection.replacedCloseCode) ending ??= EndReason.replaced;
         if (!answer.isCompleted) answer.complete(null);
         if (!sampled.isCompleted) sampled.complete(false);
       }
@@ -656,6 +659,10 @@ final class WatchParty<T> {
     _resumeSampled = null;
     if (!ok) {
       conn.close();
+      if (ending case final reason?) {
+        _end(reason);
+        return;
+      }
       if (reply != null && reply.map['type'] == 'error') {
         final error = _relayError(reply)!;
         if (error.code == ErrorCode.resumeFailed || error.code == ErrorCode.clientBlocked) {
@@ -1725,6 +1732,17 @@ final class _Joined {
   final String token;
   final Room room;
   final Media? media;
+}
+
+/// The end reason of a valid `closed` (SDK.md §7.4, §8), or null for any other message.
+EndReason? _closedReason(JsonObject message) {
+  final reason = message.map['reason'];
+  if (message.map['type'] != 'closed' || reason is! String || reason.isEmpty) return null;
+  return switch (reason) {
+    'kicked' => EndReason.kicked,
+    'expired' => EndReason.expired,
+    _ => EndReason.ended,
+  };
 }
 
 /// The `media` member of a `room` or `joined`: present, and null or a descriptor that passes the receive checks of

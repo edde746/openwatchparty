@@ -451,7 +451,12 @@ public final class WatchParty<Ref: Equatable & Sendable> {
                 return
             }
             if joined != nil {
-                later.append(message)
+                // After `joined` the connection is the participant's: a `closed` ends the party at once (SDK.md §14).
+                if case .closed(let reason) = message {
+                    done.resume(.ended(closedReason(reason)))
+                } else {
+                    later.append(message)
+                }
                 return
             }
             switch message {
@@ -470,7 +475,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         }
         link.onPong = { finish() }
         link.onClosed = { code in
-            done.resume(.failed(PartyError(.unreachable, "connection closed (\(code.map { "\($0)" } ?? "no status"))")))
+            if joined != nil && code == Owp.closeReplaced {
+                done.resume(.ended(.replaced))
+            } else {
+                done.resume(.failed(PartyError(.unreachable, "connection closed (\(code.map { "\($0)" } ?? "no status"))")))
+            }
         }
         let check = ResumeCheck(finish)
         if needClock != nil { resumeCheck = check }
@@ -482,6 +491,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             return
         case .failed(let error):
             throw error
+        case .ended(let reason):
+            throw Ending(reason: reason)
         case .timedOut:
             link.close()
             throw PartyError(.unreachable, "no answer to \(type)")
@@ -569,7 +580,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             refused(PartyError(PartyError.Code(rawValue: code), message, re: re))
         case .closed(let reason):
             link.close(1000)
-            endParty(reason == "kicked" ? .kicked : reason == "expired" ? .expired : .ended)
+            endParty(closedReason(reason))
         case .joined, .malformedJoined, .pong:
             break
         }
@@ -1518,6 +1529,13 @@ public final class WatchParty<Ref: Equatable & Sendable> {
                     next.close(1000)
                     if myGeneration == generation { resumeSent = false }
                     return
+                } catch let ending as Ending {
+                    next.close(1000)
+                    if myGeneration == generation {
+                        resumeSent = false
+                        endParty(ending.reason)
+                    }
+                    return
                 } catch {
                     // Any other failure is a failed attempt.
                     next.close(1000)
@@ -1713,8 +1731,20 @@ public final class WatchParty<Ref: Equatable & Sendable> {
 private enum Admission: Sendable {
     case joined
     case failed(PartyError)
+    /// A status 4000 or a `closed` after a resume's `joined` (SDK.md §14).
+    case ended(EndReason)
     case timedOut
     case cancelled
+}
+
+/// A status 4000 or a `closed` after a resume attempt's `joined`: the party ends with `reason` (SDK.md §14).
+private struct Ending: Error {
+    let reason: EndReason
+}
+
+/// The end reason of a `closed` (SDK.md §7.4).
+private func closedReason(_ reason: String) -> EndReason {
+    reason == "kicked" ? .kicked : reason == "expired" ? .expired : .ended
 }
 
 /// The running resume attempt's re-check of its answer, compared by identity.

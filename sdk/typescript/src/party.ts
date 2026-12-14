@@ -930,9 +930,8 @@ export class WatchParty<T = unknown> {
         return;
       }
       case "closed": {
-        const reason = msg["reason"];
-        if (typeof reason !== "string" || reason === "") return;
-        this.#end(reason === "kicked" ? "kicked" : reason === "expired" ? "expired" : "ended", null);
+        const reason = closedReason(msg);
+        if (reason !== null) this.#end(reason, null);
         return;
       }
     }
@@ -1022,6 +1021,10 @@ export class WatchParty<T = unknown> {
       if (!lingering.has(link)) link.close(1000);
       if (this.#reconnect !== rc) return;
       rc.link = null;
+      if (e instanceof Ending) {
+        this.#end(e.reason, null);
+        return;
+      }
       if (e instanceof PartyError && (e.code === "resume_failed" || e.code === "client_blocked")) {
         this.#end("lost", e);
         return;
@@ -1034,7 +1037,7 @@ export class WatchParty<T = unknown> {
   /**
    * Sends `resume` on an open link and waits for `joined` plus a first clock sample, both within the connect timeout of
    * sending (SDK.md §14). Once `joined` has arrived the link is this call's to close: a cancel answers it with `leave`,
-   * any other failure closes it and leaves the participant resumable.
+   * an `Ending` ends the party, and any other failure closes it and leaves the participant resumable.
    */
   async #resumeAt(link: Link, session: Session, signal: AbortSignal): Promise<Answer> {
     const { code, peerId, token } = session;
@@ -1042,7 +1045,7 @@ export class WatchParty<T = unknown> {
     const answer = await this.#hello(link, { type: "resume", code, peerId, token }, signal);
     lingering.add(link);
     try {
-      await firstSample(link, signal, sentAt + CONNECT_TIMEOUT_MS - this.#env.nowMs());
+      await firstSample(link, answer.buffered, signal, sentAt + CONNECT_TIMEOUT_MS - this.#env.nowMs());
     } catch (e) {
       // A resume answered after the party ended or the attempt was cancelled leaves at once (SDK.md §7.2).
       if (e === CANCELLED) link.send({ type: "leave" });
@@ -1764,11 +1767,35 @@ function abortable<V>(p: Promise<V>, signal: AbortSignal): Promise<V> {
   return promise;
 }
 
-/** Waits until the link's clock has a sample (SDK.md §14); fails with `unreachable` after `timeoutMs`. */
-function firstSample(link: Link, signal: AbortSignal, timeoutMs: number): Promise<void> {
+/** A status 4000 or a `closed` on a resume attempt's link after its `joined`: the party ends with `reason` (SDK.md §14). */
+class Ending {
+  readonly reason: EndReason;
+  constructor(reason: EndReason) {
+    this.reason = reason;
+  }
+}
+
+/** The end reason of a valid `closed` (SDK.md §7.4, §8), or null for any other message. */
+function closedReason(msg: Record<string, unknown>): EndReason | null {
+  const reason = msg["type"] === "closed" ? msg["reason"] : undefined;
+  if (typeof reason !== "string" || reason === "") return null;
+  return reason === "kicked" ? "kicked" : reason === "expired" ? "expired" : "ended";
+}
+
+/**
+ * Waits until the link's clock has a sample (SDK.md §14); fails with `unreachable` after `timeoutMs`. The link that got
+ * `joined` is the participant's: a close with 4000 or a `closed` rejects with an `Ending` at once, and other messages
+ * wait in `buffered` for the switch.
+ */
+function firstSample(
+  link: Link,
+  buffered: Record<string, unknown>[],
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<void> {
   if (link.clock.best !== null) return Promise.resolve();
   const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const finish = (error: PartyError | null) => {
+  const finish = (error: PartyError | Ending | null) => {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
     link.onPong = () => {};
@@ -1782,7 +1809,13 @@ function firstSample(link: Link, signal: AbortSignal, timeoutMs: number): Promis
   link.onPong = () => {
     if (link.clock.best !== null) finish(null);
   };
-  link.onClose = () => finish(new PartyError("unreachable", "the relay closed the connection"));
+  link.onMessage = (m) => {
+    const reason = closedReason(m);
+    if (reason === null) buffered.push(m);
+    else finish(new Ending(reason));
+  };
+  link.onClose = (code) =>
+    finish(code === 4000 ? new Ending("replaced") : new PartyError("unreachable", "the relay closed the connection"));
   return promise;
 }
 
