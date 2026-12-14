@@ -1,0 +1,103 @@
+# Uploads the Kotlin SDK (sdk/kotlin) to Maven Central as party.openwatch:openwatchparty for a tag kotlin-v<version>,
+# as one signed, user-managed deployment, and ends there: Central validates it and holds it, and it goes public only
+# with the Publish button on central.sonatype.com. Only a tag whose version is build.gradle.kts' `version`, on a commit
+# of main whose sdk-kotlin run passed, gets that far, and only through the `release` environment, which holds the
+# Central credentials and the signing key and waits for a reviewer. A published version can never be removed.
+#
+# To release:
+#  1. Set `version` in sdk/kotlin/build.gradle.kts, merge it to main and wait for that commit's sdk-kotlin run to pass.
+#  2. Push the tag on that commit: `git tag kotlin-v1.2.0 <commit> && git push origin kotlin-v1.2.0`.
+#  3. Approve the `release` environment on the run.
+#  4. Take the deployment ID from the `Upload to Maven Central` step's log ("Uploaded bundle to Central Portal as
+#     USER_MANAGED, deployment id: <id>"), and its files from the `List the uploaded deployment` step or the summary.
+#  5. On https://central.sonatype.com/publishing/deployments, wait until that deployment is VALIDATED. If it FAILED,
+#     drop it and fix the cause: nothing of it is public.
+#  6. Check its files against the listed ones, all at <version>, each with its .asc signature, then press Publish.
+name: publish-kotlin
+
+on:
+  push:
+    tags:
+      - "kotlin-v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-kotlin
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check the tag against build.gradle.kts
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' sdk/kotlin/build.gradle.kts)
+          [[ "kotlin-v$version" == "$GITHUB_REF_NAME" ]] || { echo "tag $GITHUB_REF_NAME, version $version"; exit 1; }
+      - name: Check that the commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
+      - name: Check that sdk-kotlin passed for the commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The API's status=success filter answers 0 even for runs that passed, so the conclusion is read instead.
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sdk-kotlin.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" --jq '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success")] | length')
+          [[ "$passed" -gt 0 ]] || { echo "no successful sdk-kotlin run on main for $GITHUB_SHA"; exit 1; }
+
+  publish:
+    needs: verify
+    # macOS: the Apple targets' artifacts are only built there. The runner's Android SDK (ANDROID_HOME) builds the
+    # Android target, without which the build refuses to publish.
+    runs-on: macos-latest
+    timeout-minutes: 90
+    environment: release
+    defaults:
+      run:
+        working-directory: sdk/kotlin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      # publishToMavenCentral uploads a USER_MANAGED deployment and releases nothing. Its log names the deployment:
+      # "Uploaded bundle to Central Portal as USER_MANAGED, deployment id: <id>".
+      - name: Upload to Maven Central
+        run: ./gradlew --console=plain -Popenwatchparty.android=true publishToMavenCentral
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      # The uploaded bundle's files, in the log and the run's summary: the inventory to compare with the deployment on
+      # central.sonatype.com before Publish. No bundle, a listing unzip fails on, or an empty one fails the step.
+      - name: List the uploaded deployment
+        shell: bash
+        run: |
+          shopt -s nullglob
+          bundles=(build/publish/*.zip)
+          if (( ${#bundles[@]} == 0 )); then
+            echo "::error::no uploaded bundle under sdk/kotlin/build/publish"
+            exit 1
+          fi
+          for bundle in "${bundles[@]}"; do
+            listing=$(unzip -Z1 "$bundle") || { echo "::error::unzip couldn't list $bundle"; exit 1; }
+            if [[ -z "$listing" ]]; then
+              echo "::error::$bundle lists no files"
+              exit 1
+            fi
+            { echo "$bundle"; echo '```'; sort <<<"$listing"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done

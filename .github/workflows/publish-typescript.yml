@@ -1,0 +1,74 @@
+# Publishes the TypeScript SDK (sdk/typescript) to npm as `openwatchparty` for a tag typescript-v<version>. Only a tag
+# whose version is package.json's `version`, on a commit of main whose sdk-typescript run passed, gets that far, and
+# only through the `release` environment, which waits for a reviewer. npm trusted publishing authenticates the publish
+# with the run's OIDC token, so no npm token exists anywhere; npm accepts it only from this workflow file in the
+# `release` environment, as the package's Trusted Publisher setting on npmjs.com names them. A published version can
+# never be reused.
+#
+# To release:
+#  1. Set the version in sdk/typescript with `npm version <version> --no-git-tag-version`, merge it to main and wait
+#     for that commit's sdk-typescript run to pass.
+#  2. Push the tag on that commit: `git tag typescript-v1.2.0 <commit> && git push origin typescript-v1.2.0`.
+#  3. Approve the `release` environment on the run.
+name: publish-typescript
+
+on:
+  push:
+    tags:
+      - "typescript-v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-typescript
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check the tag against package.json
+        run: |
+          version=$(jq -r .version sdk/typescript/package.json)
+          [[ "typescript-v$version" == "$GITHUB_REF_NAME" ]] || { echo "tag $GITHUB_REF_NAME, version $version"; exit 1; }
+      - name: Check that the commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
+      - name: Check that sdk-typescript passed for the commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The API's status=success filter answers 0 even for runs that passed, so the conclusion is read instead.
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sdk-typescript.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" --jq '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success")] | length')
+          [[ "$passed" -gt 0 ]] || { echo "no successful sdk-typescript run on main for $GITHUB_SHA"; exit 1; }
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@v7
+      # Node 24's npm (11.5.1 or later) does trusted publishing.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      # prepack builds dist/; the package holds dist/, README.md and LICENSE.
+      - run: npm publish --access public

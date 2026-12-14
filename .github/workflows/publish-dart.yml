@@ -1,0 +1,62 @@
+# Publishes the Dart SDK (sdk/dart) to pub.dev as `openwatchparty` for a tag dart-v<version>. Only a tag whose version
+# is pubspec.yaml's `version`, on a commit of main whose sdk-dart run passed, gets that far. The publish is pub.dev's
+# automated publishing through dart-lang/setup-dart's reusable workflow: it checks the package with a dry run, packs
+# it, and uploads it from the `release` environment, which waits for a reviewer, with the run's OIDC token. pub.dev
+# accepts that token only for this repository, a tag matching `dart-v{{version}}` and the `release` environment, as
+# the package's Automated publishing settings name them. A published version can never be reused.
+#
+# To release:
+#  1. Set `version` in sdk/dart/pubspec.yaml, add its CHANGELOG.md entry, merge it to main and wait for that commit's
+#     sdk-dart run to pass.
+#  2. Push the tag on that commit: `git tag dart-v1.2.0 <commit> && git push origin dart-v1.2.0`.
+#  3. Approve the `release` environment on the run.
+name: publish-dart
+
+on:
+  push:
+    tags:
+      - "dart-v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-dart
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check the tag against pubspec.yaml
+        run: |
+          version=$(sed -n 's/^version: *//p' sdk/dart/pubspec.yaml)
+          [[ "dart-v$version" == "$GITHUB_REF_NAME" ]] || { echo "tag $GITHUB_REF_NAME, version $version"; exit 1; }
+      - name: Check that the commit is on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
+      - name: Check that sdk-dart passed for the commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The API's status=success filter answers 0 even for runs that passed, so the conclusion is read instead.
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/sdk-dart.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" --jq '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success")] | length')
+          [[ "$passed" -gt 0 ]] || { echo "no successful sdk-dart run on main for $GITHUB_SHA"; exit 1; }
+
+  publish:
+    needs: verify
+    permissions:
+      id-token: write
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+    with:
+      environment: release
+      working-directory: sdk/dart
+      use-flutter: false

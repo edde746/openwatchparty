@@ -29,6 +29,7 @@ Each area has its own workflow, and each workflow file holds its triggers:
 | `Package.swift` and `sdk/swift/` | `sdk-swift.yml` |
 | `website/` and the rendered docs | `website.yml`, on every pull request and push to `main` |
 | The relay image | `image.yml`, on every push and pull request |
+| SDK releases to Maven Central, npm and pub.dev | `publish-kotlin.yml`, `publish-typescript.yml`, `publish-dart.yml`, on tags `kotlin-v*`, `typescript-v*`, `dart-v*` |
 | `examples/web/` | none |
 
 Relay and TS unit tests and the conformance `examples` scenario read `spec/examples/`. TS, Kotlin and Swift fail when a vectors table has no runner.
@@ -193,6 +194,7 @@ The `privacy` and `state_tokens` scenarios check the log and state parts of this
 - `owp-peer` without `--relay`, or `examples/web` with an empty Relay field: both hit the public relays.
 - `owp-conform load` (default 2000 clients) or any load test against the public relays.
 - A `relay-v<version>` tag push, which publishes `ghcr.io/edde746/owp-relay`, or any package publish, unless asked for a release.
+- A `kotlin-v<version>`, `typescript-v<version>` or `dart-v<version>` tag push, unless asked for a release. Each starts that SDK's publish workflow (`publish-kotlin.yml`, `publish-typescript.yml`, `publish-dart.yml`), which uploads to Maven Central, npm or pub.dev once the `release` environment is approved.
 - Killing a process you did not start.
 
 ## Working rules
