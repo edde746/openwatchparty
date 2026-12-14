@@ -511,6 +511,24 @@ class PartyTest {
         assertEquals(2, a.log.count { it == "play" }, "the lane goes on: ${a.log}")
     }
 
+    @Test
+    fun anAdaptersOwnCancellationOfACommandDoesNotDropTheCommandsQueuedAfterIt() = runTest {
+        val a = TestPlayer()
+        val s = boundSession(a)
+        val seek = CompletableDeferred<Unit>()
+        a.held = seek
+        s.socket.reply(snapshot(rev = 3, phase = "paused", positionMs = 120_000))
+        runCurrent()
+        assertTrue(a.log.last().startsWith("seek"), "${a.log}")
+        // While the seek runs, a new epoch with other media needs the old file paused.
+        s.socket.reply(newEpoch(rev = 4, epoch = 2, movie.copy(title = "Ronin"), host = true))
+        runCurrent()
+        a.held = null
+        seek.completeExceptionally(CancellationException("the player's own seek timeout"))
+        runCurrent()
+        assertEquals("pause", a.log.last(), "the lane goes on: ${a.log}")
+    }
+
     // -- resolveAgain (SDK.md §9.1) -----------------------------------------------------------------------------------
 
     @Test

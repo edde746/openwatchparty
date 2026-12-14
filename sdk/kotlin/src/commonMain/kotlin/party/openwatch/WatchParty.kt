@@ -1001,10 +1001,10 @@ public class WatchParty<T> internal constructor(
                     seeked = seeked || next.seek
                     try {
                         next.run(player)
-                    } catch (e: CancellationException) {
-                        throw e
                     } catch (e: Exception) {
-                        // Undone by the next step.
+                        // Undone by the next step. A cancellation of the adapter's own, such as its own timeout, is a
+                        // failed command too; only the lane's own cancellation ends the lane.
+                        if (e is CancellationException) currentCoroutineContext().ensureActive()
                     } finally {
                         lane.running = null
                     }
