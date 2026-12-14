@@ -1092,9 +1092,10 @@ After `pause`, `seek` or `setRate`, bound or not, a command hold starts. No step
 
 - An accepted `room` arrives carrying this party's own `action` of the command: its `by` is this party's peer ID and its `kind` is `pause`, `seek` or `rate`, matching the command. For `seek`, the snapshot's `positionMs` is also min(the sent `positionMs`, the media's `durationMs`), where `SPEC.md` §7.8 puts the room. For `rate`, the snapshot's `rate` is also the sent rate.
 - An `error` arrives with `re` `pause`, `seek` or `rate`, matching the command.
+- This party has sent `play` since the command, and an accepted `room` carries this party's own `play` action, or an `error` arrives with `re` `play`. The relay handles a connection's messages in order, so it has handled the held command by then, also when that command changed nothing and so set no action, such as a `pause` of a paused room.
 - 2000 ms pass.
 
-The hold keeps snapshots already in flight from pulling the player back. Another participant's action, or this party's action for an earlier command, doesn't end it: those snapshots are older than the command. A drop doesn't end it either. A new command replaces the hold, and the hold's end runs a step. There is never a hold after `play`, `setMedia` or the host commands.
+The hold keeps snapshots already in flight from pulling the player back. Another participant's action doesn't end it, and neither does a drop. This party's action for an earlier command doesn't either, as far as the SDK can tell it apart: without ids on the wire, an earlier command of the same kind and value, an earlier `play` once `play` has followed, and their refusals look like the answer and end the hold too. A new `pause`, `seek` or `setRate` replaces the hold, and the hold's end runs a step. There is never a hold after `play`, `setMedia` or the host commands, and they leave a running hold in place.
 
 ## 13. Offset
 

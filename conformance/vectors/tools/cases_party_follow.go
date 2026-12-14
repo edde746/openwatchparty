@@ -922,6 +922,27 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §12, §11.2, SPEC.md §7.5: Ann pauses, and her pause's action ends the hold. She pauses again: the room is
+	// paused already, so the relay sets no action and that hold has no answer of its own. Her play right after is
+	// handled after it, so the play's action ends the hold, and the step plays p1 at once, not 2000 ms later.
+	{
+		tr := newTrace("a pause of a paused room holds until this party's following play is accepted", setup())
+		room := tr.guestFollowing("everyone", false)
+		pauseMsg := o("type", "pause", "positionMs", 610_250)
+		tr.do(call("pause"), out{Command: objs(cmd("p1", "pause")), Send: objs(pauseMsg)})
+		room = followAction(room, 8, "paused", 610_250, tr.relayNow())
+		tr.do(recv(room.acted("pause", "ann").msg()), out{Event: objs(evAction("pause", "ann", true, 8)), State: state("room", 8)})
+		tr.do(call("pause"), out{Command: objs(cmd("p1", "pause")), Send: objs(pauseMsg)})
+		tr.do(call("play"), out{Send: objs(o("type", "play"))})
+		room = followAction(room, 9, "playing", 610_250, tr.relayNow())
+		tr.do(recv(room.acted("play", "ann").msg()), out{
+			Command: objs(cmd("p1", "play")),
+			Event:   objs(evAction("play", "ann", true, 9)),
+			State:   state("room", 9, "player", "ready"),
+		})
+		add(tr)
+	}
+
 	// SDK.md §12, §11.2: a new command replaces the hold: setRate 250 ms after pause sets the bound adapter's rate
 	// and holds until 2000 ms after itself, not after the pause; the step then catches up 2250 ms with the room's rate
 	// back from the applied 1.5.

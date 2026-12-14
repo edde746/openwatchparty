@@ -175,6 +175,9 @@ final class WatchParty<T> {
   String? _holdRe;
   bool Function(Room room)? _holdAnswers;
 
+  /// This party sent `play` since the held command, so the play's answer ends the hold too (SDK.md §12).
+  var _holdPlayed = false;
+
   // Status (SDK.md §10.3).
   _StatusKey? _lastStatus;
   int? _lastStatusAt;
@@ -544,7 +547,10 @@ final class WatchParty<T> {
     _rev = room.rev;
     // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
     final answers = _holdAnswers;
-    if (action != null && answers != null && action.by == _peerId && action.kind == _holdRe && answers(room)) {
+    if (action != null &&
+        answers != null &&
+        action.by == _peerId &&
+        ((action.kind == _holdRe && answers(room)) || (action.kind == 'play' && _holdPlayed))) {
       _clearHold();
     }
     if (newEpoch != null) {
@@ -595,7 +601,7 @@ final class WatchParty<T> {
         _rebind();
       }
     }
-    if (_holdTimer != null && error.re == _holdRe) _clearHold();
+    if (_holdTimer != null && (error.re == _holdRe || (error.re == 'play' && _holdPlayed))) _clearHold();
     _emit(ErrorEvent(error));
     _step();
     _refresh();
@@ -1414,6 +1420,8 @@ final class WatchParty<T> {
   /// Everyone starts together once ready.
   void play() {
     _checkControl();
+    // The relay handles the held command before this play, so the play's answer ends the hold too (SDK.md §12).
+    if (_holdTimer != null) _holdPlayed = true;
     _send({'type': 'play'});
   }
 
@@ -1571,6 +1579,7 @@ final class WatchParty<T> {
   void _hold(String re, bool Function(Room room) answers) {
     _holdRe = re;
     _holdAnswers = answers;
+    _holdPlayed = false;
     _holdTimer?.cancel();
     _holdTimer = Timer(const Duration(milliseconds: _commandHoldMs), () {
       _clearHold();
@@ -1584,6 +1593,7 @@ final class WatchParty<T> {
     _holdTimer = null;
     _holdRe = null;
     _holdAnswers = null;
+    _holdPlayed = false;
   }
 
   void _checkMember() {

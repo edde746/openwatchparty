@@ -206,6 +206,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var holdRe: String?
     /// Which accepted snapshot answers the held command (SDK.md §12).
     private var holdAnswers: ((Room) -> Bool)?
+    /// This party sent `play` since the held command, so the play's answer ends the hold too (SDK.md §12).
+    private var holdPlayed = false
 
     // MARK: Status
 
@@ -647,7 +649,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
                 room: next
             ))
             // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
-            if action.by == peerId && action.kind == holdRe && holdAnswers?(next) == true { endHold() }
+            if action.by == peerId,
+               (action.kind == holdRe && holdAnswers?(next) == true) || (action.kind == "play" && holdPlayed) {
+                endHold()
+            }
         }
         updatePlayer()
         publish()
@@ -663,7 +668,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     }
 
     private func refused(_ error: PartyError) {
-        if error.re != nil && error.re == holdRe { endHold() }
+        if error.re != nil && (error.re == holdRe || (error.re == "play" && holdPlayed)) { endHold() }
         if error.re == "setMedia" && pendingSetMedia != nil {
             if let waiting = takeWaitingSetMedia() {
                 sendSetMedia(waiting)
@@ -1308,6 +1313,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// The room starts everyone together.
     public func play() throws {
         try requireController()
+        // The relay handles the held command before this play, so the play's answer ends the hold too (SDK.md §12).
+        if holdRe != nil { holdPlayed = true }
         send(Out.play())
     }
 
@@ -1510,6 +1517,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func hold(_ type: String, _ answers: @escaping (Room) -> Bool) {
         holdRe = type
         holdAnswers = answers
+        holdPlayed = false
         holdTimer?.cancel()
         holdTimer = clock.after(Owp.commandHoldMs) { [self] in endHold() }
     }
@@ -1518,6 +1526,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         guard holdRe != nil else { return }
         holdRe = nil
         holdAnswers = nil
+        holdPlayed = false
         holdTimer?.cancel()
         holdTimer = nil
         step()

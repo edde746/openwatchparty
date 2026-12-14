@@ -204,7 +204,7 @@ export class WatchParty<T = unknown> {
   /** A step was requested while the attached adapter's lane was busy. */
   #stepWanted = false;
   /** The command hold (SDK.md §12): the command's type, and which accepted snapshot answers it. */
-  #hold: { re: string; answers: (room: Room) => boolean; timer: TimerHandle } | null = null;
+  #hold: { re: string; answers: (room: Room) => boolean; timer: TimerHandle; played: boolean } | null = null;
   #playTimer: TimerHandle | undefined;
   #tickTimer: TimerHandle | undefined;
   #player: PlayerState = "idle";
@@ -544,6 +544,8 @@ export class WatchParty<T = unknown> {
     this.#member();
     this.#needMedia();
     this.#needControl();
+    // The relay handles the held command before this play, so the play's answer ends the hold too (SDK.md §12).
+    if (this.#hold !== null) this.#hold.played = true;
     this.#link!.send({ type: "play" });
   }
 
@@ -980,8 +982,14 @@ export class WatchParty<T = unknown> {
       if (send !== null) this.#sendSetMedia(send);
     }
     const hold = this.#hold;
-    // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
-    if (action !== null && hold !== null && action.by === this.#peerId && action.kind === hold.re && hold.answers(room)) {
+    // Only this party's own action of the held command's kind, with its value, answers it, or its own play sent after
+    // the held command (SDK.md §12).
+    if (
+      action !== null &&
+      hold !== null &&
+      action.by === this.#peerId &&
+      ((action.kind === hold.re && hold.answers(room)) || (action.kind === "play" && hold.played))
+    ) {
       this.#releaseHold();
     }
     this.#refreshPlayer();
@@ -994,7 +1002,7 @@ export class WatchParty<T = unknown> {
 
   #relayError(error: PartyError): void {
     const re = error.re;
-    if (this.#hold !== null && re === this.#hold.re) this.#releaseHold();
+    if (this.#hold !== null && (re === this.#hold.re || (re === "play" && this.#hold.played))) this.#releaseHold();
     if (re === "setMedia" && this.#pendingSetMedia) {
       const send = this.#takeWaitingSetMedia();
       if (send !== null) {
@@ -1703,6 +1711,7 @@ export class WatchParty<T = unknown> {
         this.#hold = null;
         this.#step();
       }, HOLD_MS),
+      played: false,
     };
   }
 

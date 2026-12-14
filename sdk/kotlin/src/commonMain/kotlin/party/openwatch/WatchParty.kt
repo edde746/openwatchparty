@@ -190,6 +190,9 @@ public class WatchParty<T> internal constructor(
     /** Which accepted snapshot answers the held command (SDK.md §12). */
     private var holdAnswers: ((Room) -> Boolean)? = null
 
+    /** This party sent `play` since the held command, so the play's answer ends the hold too (SDK.md §12). */
+    private var holdPlayed = false
+
     // -- Status -------------------------------------------------------------------------------------------------------
 
     private var lastStatus: StatusFields? = null
@@ -628,7 +631,11 @@ public class WatchParty<T> internal constructor(
                 ),
             )
             // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
-            if (action.by == peerId && action.kind == holdRe && holdAnswers?.invoke(next) == true) endHold()
+            if (action.by == peerId &&
+                ((action.kind == holdRe && holdAnswers?.invoke(next) == true) || (action.kind == "play" && holdPlayed))
+            ) {
+                endHold()
+            }
         }
         updatePlayer()
         publish()
@@ -645,7 +652,7 @@ public class WatchParty<T> internal constructor(
 
     private fun refused(error: In.Error) {
         val exception = PartyException(error.code, error.message, error.re)
-        if (error.re != null && error.re == holdRe) endHold()
+        if (error.re != null && (error.re == holdRe || (error.re == "play" && holdPlayed))) endHold()
         if (error.re == "setMedia" && pendingSetMedia != null) {
             val waiting = takeWaitingSetMedia()
             if (waiting != null) {
@@ -1328,6 +1335,8 @@ public class WatchParty<T> internal constructor(
     /** Asks the room to play, and the room starts everyone together. */
     public fun play() {
         requireController()
+        // The relay handles the held command before this play, so the play's answer ends the hold too (SDK.md §12).
+        if (holdRe != null) holdPlayed = true
         send(Out.play())
     }
 
@@ -1543,6 +1552,7 @@ public class WatchParty<T> internal constructor(
     private fun hold(type: String, answers: (Room) -> Boolean) {
         holdRe = type
         holdAnswers = answers
+        holdPlayed = false
         holdTimer?.cancel()
         holdTimer = scope.after(Owp.COMMAND_HOLD_MS) { endHold() }
     }
@@ -1551,6 +1561,7 @@ public class WatchParty<T> internal constructor(
         if (holdRe == null) return
         holdRe = null
         holdAnswers = null
+        holdPlayed = false
         holdTimer?.cancel()
         holdTimer = null
         step()
