@@ -144,7 +144,7 @@ func partyMatchTraces() []Case {
 		add(tr)
 	}
 
-	// SDK.md §9.1, §7.4, §15: "last sent" is recorded at the setMedia call and kept when the relay refuses it (an Error
+	// SDK.md §9.1, §7.4, §15: "last sent" is recorded when setMedia is sent and kept when the relay refuses it (an Error
 	// event), so the new host's identical descriptor is own media; the party's end resets it, so after joining again
 	// the same media is searched for.
 	{
@@ -186,6 +186,26 @@ func partyMatchTraces() []Case {
 			State:    state("connection", "connected", "choice", nil, "match", matchOf("searching")),
 		})
 		tr.do(none, out{State: state("match", matchOf("unavailable"), "player", "idle")})
+		add(tr)
+	}
+
+	// SDK.md §10.2, §12, §15: one setMedia is in flight at a time. A refusal answers only the one in flight: the
+	// waiting Ronin goes out then. A further Heat waits behind Ronin; clearMedia goes out at once and drops it, so
+	// Ronin's refusal sends nothing. Nothing is in flight after that, and the next setMedia goes out at once.
+	{
+		tr := newTrace("a refusal answers only the setMedia in flight and sends the waiting one; clearMedia drops a waiting one", setup())
+		tr.hostJoined()
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(setMediaMsg(heat()))})
+		tr.do(call("setMedia", "media", ronin(), "ref", "ronin"), out{})
+		refused := o("type", "error", "code", "rate_limited", "message", "Too many messages", "re", "setMedia")
+		tr.do(recv(refused), out{
+			Event: objs(o("type", "error", "code", "rate_limited", "re", "setMedia")),
+			Send:  objs(setMediaMsg(ronin())),
+		})
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{})
+		tr.do(call("clearMedia"), out{Send: objs(o("type", "clearMedia"))})
+		tr.do(recv(refused), out{Event: objs(o("type", "error", "code", "rate_limited", "re", "setMedia"))})
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(setMediaMsg(heat()))})
 		add(tr)
 	}
 

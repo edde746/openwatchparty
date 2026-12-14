@@ -141,8 +141,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var own: OwnMedia?
     /// The current epoch holds the party's own media, as decided when it started (SDK.md §9.1).
     private var ownEpoch = false
-    /// The text of this party's `setMedia` while it is pending (SDK.md §10.2), to send again after a resume (§14).
+    /// The text of this party's `setMedia` in flight (SDK.md §10.2), to send again after a resume (§14).
     private var pendingSetMedia: String?
+    /// The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2).
+    private var waitingSetMedia: SetMediaCall?
 
     private var match: Match?
     private var choice: Candidate<Ref>?
@@ -551,15 +553,20 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         default: false
         }
         if !resumed || joined.room.epoch != epoch || !sameMedia {
-            pendingSetMedia = nil
+            // The new epoch answers the `setMedia` in flight and is checked against it; a waiting one is in flight
+            // next, sent after the status (SDK.md §10.2).
+            let waiting = takeWaitingSetMedia()
+            pendingSetMedia = waiting?.text
             newEpoch(joined.room.epoch, joined.media)
+            if let waiting { own = waiting.own }
         }
-        // A `setMedia` still pending never reached the room: as host the party sends it again after the status, else
-        // it gives it up (SDK.md §14).
+        // A `setMedia` still in flight never reached the room: as host the party sends it again after the status, and
+        // a waiting one keeps waiting; else it gives both up (SDK.md §14).
         let isHost = joined.room.participants.contains { $0.peerId == joined.peerId && $0.host }
         let resend = isHost ? pendingSetMedia : nil
         if resend == nil && pendingSetMedia != nil {
             pendingSetMedia = nil
+            waitingSetMedia = nil
             rebind()
         }
         lastStatus = nil
@@ -610,8 +617,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         }
         room = next
         if let newMedia {
-            pendingSetMedia = nil
+            // The new epoch answers the `setMedia` in flight and is checked against it before a waiting one goes out.
+            let waiting = takeWaitingSetMedia()
+            pendingSetMedia = waiting?.text
             newEpoch(next.epoch, newMedia)
+            if let waiting { sendSetMedia(waiting) }
         }
         participantEvents(previous, next)
         if let action {
@@ -641,13 +651,17 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func refused(_ error: PartyError) {
         if error.re != nil && error.re == holdRe { endHold() }
         if error.re == "setMedia" && pendingSetMedia != nil {
-            // The binding rule, then a step (SDK.md §10.2).
-            pendingSetMedia = nil
-            rebind()
-            updatePlayer()
-            publish()
-            requestStatus()
-            step()
+            if let waiting = takeWaitingSetMedia() {
+                sendSetMedia(waiting)
+            } else {
+                // The binding rule, then a step (SDK.md §10.2).
+                pendingSetMedia = nil
+                rebind()
+                updatePlayer()
+                publish()
+                requestStatus()
+                step()
+            }
         }
         if error.re != "create" && error.re != "join" && error.re != "resume" { emit(ErrorEvent(error: error)) }
     }
@@ -1363,6 +1377,9 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// (SDK.md §9.1). This holds also after this party hands over host. The app opens that choice like any other, and a
     /// player already attached with `ref` binds without reopening.
     ///
+    /// One `setMedia` is in flight at a time: a call before the relay answered the last one waits, and the latest such
+    /// call goes out once it is answered (SDK.md §10.2).
+    ///
     /// - Throws: `PartyError` with code `not_in_room` or `forbidden`. It throws `invalid_message` when `checkMedia`
     ///   refuses `media`, or when `positionMs` is negative or beyond 2^53 − 1.
     public func setMedia(_ media: Media, ref: Ref, positionMs: Int64 = 0) throws {
@@ -1372,20 +1389,44 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         guard (0...Owp.maxInt).contains(positionMs) else {
             throw PartyError(.invalidMessage, "positionMs is negative or beyond 2^53 − 1")
         }
-        own = OwnMedia(media: media, choice: Candidate(id: "", ref: ref, durationMs: media.durationMs))
-        let text = Out.setMedia(media, positionMs: positionMs)
-        pendingSetMedia = text
+        let call = SetMediaCall(
+            own: OwnMedia(media: media, choice: Candidate(id: "", ref: ref, durationMs: media.durationMs)),
+            text: Out.setMedia(media, positionMs: positionMs)
+        )
+        // One `setMedia` is in flight at a time: a further call waits for its answer (SDK.md §10.2).
+        if pendingSetMedia != nil {
+            waitingSetMedia = call
+            return
+        }
+        sendSetMedia(call)
         rebind()
         updatePlayer()
         publish()
-        send(text)
         requestStatus()
     }
 
+    /// Stops the media, as host. A `setMedia` waiting for the one in flight is dropped (SDK.md §10.2).
     public func clearMedia() throws {
         try requireMember()
         try requireHost()
+        waitingSetMedia = nil
         send(Out.clearMedia())
+    }
+
+    /// Sends `call` as the `setMedia` in flight, which is own media from now on (SDK.md §9.1, §10.2).
+    private func sendSetMedia(_ call: SetMediaCall) {
+        own = call.own
+        pendingSetMedia = call.text
+        send(call.text)
+    }
+
+    /// Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
+    /// list this party as host (SDK.md §10.2).
+    private func takeWaitingSetMedia() -> SetMediaCall? {
+        let waiting = waitingSetMedia
+        waitingSetMedia = nil
+        let isHost = room?.participants.contains { $0.peerId == peerId && $0.host } ?? false
+        return isHost ? waiting : nil
     }
 
     public func setControl(_ mode: Control) throws {
@@ -1660,6 +1701,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         own = nil
         ownEpoch = false
         pendingSetMedia = nil
+        waitingSetMedia = nil
         match = nil
         choice = nil
         mismatch = nil
@@ -1709,6 +1751,12 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private struct OwnMedia {
         let media: Media
         let choice: Candidate<Ref>
+    }
+
+    /// A `setMedia` call: `own` once sent, and the message `text`.
+    private struct SetMediaCall {
+        let own: OwnMedia
+        let text: String
     }
 
     /// One adapter command. A `seek` is in flight from its queueing to its end; a `restore` stays queued through

@@ -119,8 +119,11 @@ final class WatchParty<T> {
   /// The descriptor this party last sent in `setMedia`, with the app's ref for its file (SDK.md §9.1).
   ({Media media, T ref})? _own;
 
-  /// The `setMedia` message while it is pending (SDK.md §10.2): a reconnect may send it again (SDK.md §14).
+  /// The `setMedia` message in flight (SDK.md §10.2): a reconnect may send it again (SDK.md §14).
   Map<String, Object?>? _pendingSetMedia;
+
+  /// The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2).
+  _SetMedia<T>? _waitingSetMedia;
   Timer? _ticker;
 
   // Matching. [_matchGen] changes whenever matching is cancelled.
@@ -465,13 +468,21 @@ final class WatchParty<T> {
     // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
     final newEpoch = !resumed || joined.room.epoch != _epoch || joined.media != _media;
     _epoch = joined.room.epoch;
-    if (newEpoch) _newEpoch(joined.media);
-    // A `setMedia` still pending after a same-epoch resume never reached the room (SDK.md §14): as host the party
-    // sends it again after the status, else it stops being pending.
+    if (newEpoch) {
+      // The new epoch answers the `setMedia` in flight and is checked against it; a waiting one is in flight next,
+      // sent after the status (SDK.md §10.2).
+      final waiting = _takeWaitingSetMedia();
+      _pendingSetMedia = waiting?.message;
+      _newEpoch(joined.media);
+      if (waiting != null) _own = (media: waiting.media, ref: waiting.ref);
+    }
+    // A `setMedia` still in flight after a same-epoch resume never reached the room (SDK.md §14): as host the party
+    // sends it again after the status, and a waiting one keeps waiting; else both are dropped.
     final pending = _pendingSetMedia;
     final hosting = joined.room.participant(joined.peerId)?.host ?? false;
     if (pending != null && !hosting) {
       _pendingSetMedia = null;
+      _waitingSetMedia = null;
       _rebind();
     }
     _participantEvents(previous, joined.room);
@@ -528,7 +539,11 @@ final class WatchParty<T> {
     }
     if (newEpoch != null) {
       _epoch = room.epoch;
+      // The new epoch answers the `setMedia` in flight and is checked against it before a waiting one goes out.
+      final waiting = _takeWaitingSetMedia();
+      _pendingSetMedia = waiting?.message;
       _newEpoch(newEpoch.media);
+      if (waiting != null) _sendSetMedia(waiting);
     }
     _participantEvents(previous, room);
     if (action != null) {
@@ -559,8 +574,13 @@ final class WatchParty<T> {
 
   void _onRefusal(PartyException error) {
     if (error.re == 'setMedia' && _pendingSetMedia != null) {
-      _pendingSetMedia = null;
-      _rebind();
+      final waiting = _takeWaitingSetMedia();
+      if (waiting != null) {
+        _sendSetMedia(waiting);
+      } else {
+        _pendingSetMedia = null;
+        _rebind();
+      }
     }
     if (_holdTimer != null && error.re == _holdRe) _clearHold();
     _emit(ErrorEvent(error));
@@ -699,7 +719,6 @@ final class WatchParty<T> {
   /// SDK.md §9.1: the media of a new epoch, checked on receipt.
   void _newEpoch(Media? media) {
     _cancelMatching();
-    _pendingSetMedia = null;
     _offsetMs = 0;
     _choice = null;
     _mismatch = null;
@@ -1442,7 +1461,9 @@ final class WatchParty<T> {
   /// or after this call.
   ///
   /// The party keeps its own copy of [media], so changing its maps afterwards changes nothing. A `setMedia` lost on a
-  /// dropped connection is sent again once the party resumes, as long as the party is still host.
+  /// dropped connection is sent again once the party resumes, as long as the party is still host. One `setMedia` is
+  /// in flight at a time: a call before the relay answered the last one waits, and the latest such call goes out once
+  /// it is answered.
   void setMedia(Media media, T ref, {int positionMs = 0}) {
     _checkHost();
     final problem = checkMedia(media);
@@ -1451,20 +1472,40 @@ final class WatchParty<T> {
       throw const PartyException(ErrorCode.invalidMessage, 'positionMs must be an int of at least 0');
     }
     final own = copyMedia(media);
-    _own = (media: own, ref: ref);
-    final message = {'type': 'setMedia', 'media': own.toJson(), 'positionMs': positionMs};
-    _pendingSetMedia = message;
+    final call = (media: own, ref: ref, message: {'type': 'setMedia', 'media': own.toJson(), 'positionMs': positionMs});
+    // One `setMedia` is in flight at a time: a further call waits for its answer (SDK.md §10.2).
+    if (_pendingSetMedia != null) {
+      _waitingSetMedia = call;
+      return;
+    }
+    _sendSetMedia(call);
     _rebind();
-    _send(message);
     _refresh();
   }
 
   /// Stops the media, and the room goes idle.
   ///
-  /// Only the host may call this.
+  /// Only the host may call this. A [setMedia] waiting for the one in flight is dropped.
   void clearMedia() {
     _checkHost();
+    _waitingSetMedia = null;
     _send({'type': 'clearMedia'});
+  }
+
+  /// Sends [call] as the `setMedia` in flight, which is own media from now on (SDK.md §9.1, §10.2).
+  void _sendSetMedia(_SetMedia<T> call) {
+    _own = (media: call.media, ref: call.ref);
+    _pendingSetMedia = call.message;
+    _send(call.message);
+  }
+
+  /// Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
+  /// list this party as host (SDK.md §10.2).
+  _SetMedia<T>? _takeWaitingSetMedia() {
+    final waiting = _waitingSetMedia;
+    _waitingSetMedia = null;
+    final hosting = _room?.participant(_peerId!)?.host ?? false;
+    return hosting ? waiting : null;
   }
 
   /// Sets who may play, pause, seek and set the rate.
@@ -1641,6 +1682,7 @@ final class WatchParty<T> {
     _ownEpoch = false;
     _own = null;
     _pendingSetMedia = null;
+    _waitingSetMedia = null;
     _media = null;
     _match = null;
     _choice = null;
@@ -1736,6 +1778,9 @@ final class _Joined {
   final Room room;
   final Media? media;
 }
+
+/// A `setMedia` call: the descriptor, the app's ref for its file and the message that shares it.
+typedef _SetMedia<T> = ({Media media, T ref, Map<String, Object?> message});
 
 /// The end reason of a valid `closed` (SDK.md §7.4, §8), or null for any other message.
 EndReason? _closedReason(JsonObject message) {

@@ -103,6 +103,9 @@ interface Session {
 
 type Outcome<V> = { ok: true; value: V } | { ok: false; error: unknown } | "missed";
 
+/** A `setMedia` call: the descriptor, the app's ref for its file and the start position. */
+type OwnMedia<T> = { media: Media; ref: T; positionMs: number };
+
 const RESOLVE_TIMEOUT_MS = 30_000;
 const HEARTBEAT_MS = 15_000;
 const STATUS_SPACING_MS = 250;
@@ -152,10 +155,13 @@ export class WatchParty<T = unknown> {
   #room: Room | null = null;
   #media: Media | null = null;
   #epoch = 0;
-  /** The descriptor, ref and start position of this party's last `setMedia`. */
-  #own: { media: Media; ref: T; positionMs: number } | null = null;
+  /** The descriptor, ref and start position of the last `setMedia` this party sent. */
+  #own: OwnMedia<T> | null = null;
   #isOwnMedia = false;
+  /** `#own` is in flight: sent and not yet answered (SDK.md §10.2). */
   #pendingSetMedia = false;
+  /** The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2). */
+  #waitingSetMedia: OwnMedia<T> | null = null;
   #reconnect: Reconnect | null = null;
 
   // Matching.
@@ -623,7 +629,8 @@ export class WatchParty<T = unknown> {
    * candidate with id `""` and this `ref`. A player attached with this `ref` follows the room once the media arrives.
    * After handing host over and leaving the player, the user opens the file again like any guest.
    *
-   * The SDK sends its own copy of `media`, and keeps it.
+   * The SDK sends its own copy of `media`, and keeps it. One `setMedia` is in flight at a time: a call before the
+   * relay answered the last one waits, and the latest such call goes out once it is answered (SDK.md §10.2).
    */
   setMedia(media: Media, ref: T, positionMs = 0): void {
     this.#member();
@@ -632,17 +639,21 @@ export class WatchParty<T = unknown> {
     if (!Number.isSafeInteger(positionMs) || positionMs < 0) {
       throw new PartyError("invalid_message", "positionMs must be an integer ≥ 0");
     }
-    this.#own = { media: own, ref, positionMs };
-    this.#pendingSetMedia = true;
+    // One setMedia is in flight at a time: a further call waits for its answer (SDK.md §10.2).
+    if (this.#pendingSetMedia) {
+      this.#waitingSetMedia = { media: own, ref, positionMs };
+      return;
+    }
+    this.#sendSetMedia({ media: own, ref, positionMs });
     this.#rebind();
-    this.#link!.send({ type: "setMedia", media: own, positionMs });
     this.#changed();
   }
 
-  /** As host, stops the media. */
+  /** As host, stops the media. A `setMedia` waiting for the one in flight is dropped (SDK.md §10.2). */
   clearMedia(): void {
     this.#member();
     this.#needHost();
+    this.#waitingSetMedia = null;
     this.#link!.send({ type: "clearMedia" });
   }
 
@@ -879,23 +890,25 @@ export class WatchParty<T = unknown> {
     this.#peerId = joined.peerId;
     const before = this.#room;
     this.#room = joined.room;
-    let resend: Record<string, unknown> | null = null;
+    // The setMedia that goes out right after the status (SDK.md §10.2, §14).
+    let send: OwnMedia<T> | null = null;
     // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
     const had = this.#media;
     const sameMedia = joined.media === null || had === null ? joined.media === had : mediaEquals(joined.media, had);
     if (!resumed || joined.room.epoch !== this.#epoch || !sameMedia) {
       this.#epoch = joined.room.epoch;
       this.#media = joined.media;
-      this.#pendingSetMedia = false;
+      send = this.#takeWaitingSetMedia();
+      this.#pendingSetMedia = send !== null;
       this.#newEpoch();
     } else if (this.#pendingSetMedia && this.#own !== null) {
-      // The setMedia sent before the drop never reached the room (SDK.md §14): the host sends it again after the
-      // status, still pending; anyone else drops it.
-      const host = joined.room.participants.some((p) => p.peerId === joined.peerId && p.host);
-      if (host) {
-        resend = { type: "setMedia", media: this.#own.media, positionMs: this.#own.positionMs };
+      // The setMedia in flight before the drop never reached the room (SDK.md §14): the host sends it again after the
+      // status, and a waiting one keeps waiting; anyone else drops both.
+      if (joined.room.participants.some((p) => p.peerId === joined.peerId && p.host)) {
+        send = this.#own;
       } else {
         this.#pendingSetMedia = false;
+        this.#waitingSetMedia = null;
         this.#rebind();
       }
     }
@@ -907,7 +920,7 @@ export class WatchParty<T = unknown> {
     this.#publish();
     if (resumed && before !== null) for (const e of participantEvents(before, joined.room)) this.#emit(e);
     this.#sendStatus();
-    if (resend !== null) link.send(resend);
+    if (send !== null) this.#sendSetMedia(send);
     this.#relays.connected();
     for (const m of buffered) this.#receive(link, m);
     this.#step();
@@ -952,8 +965,11 @@ export class WatchParty<T = unknown> {
     if (media !== undefined) {
       this.#epoch = room.epoch;
       this.#media = media;
-      this.#pendingSetMedia = false;
+      // The new epoch answers the setMedia in flight, and is checked against it before a waiting one goes out.
+      const send = this.#takeWaitingSetMedia();
+      this.#pendingSetMedia = send !== null;
       this.#newEpoch();
+      if (send !== null) this.#sendSetMedia(send);
     }
     const hold = this.#hold;
     // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
@@ -972,8 +988,13 @@ export class WatchParty<T = unknown> {
     const re = error.re;
     if (this.#hold !== null && re === this.#hold.re) this.#releaseHold();
     if (re === "setMedia" && this.#pendingSetMedia) {
-      this.#pendingSetMedia = false;
-      this.#rebind();
+      const send = this.#takeWaitingSetMedia();
+      if (send !== null) {
+        this.#sendSetMedia(send);
+      } else {
+        this.#pendingSetMedia = false;
+        this.#rebind();
+      }
     }
     this.#changed();
     this.#emit({ type: "error", error });
@@ -1065,6 +1086,24 @@ export class WatchParty<T = unknown> {
     return answer;
   }
 
+  /** Sends `call` as the setMedia in flight, which is own media from now on (SDK.md §9.1, §10.2). */
+  #sendSetMedia(call: OwnMedia<T>): void {
+    this.#own = call;
+    this.#pendingSetMedia = true;
+    this.#link!.send({ type: "setMedia", media: call.media, positionMs: call.positionMs });
+  }
+
+  /**
+   * Once the setMedia in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
+   * list this party as host (SDK.md §10.2).
+   */
+  #takeWaitingSetMedia(): OwnMedia<T> | null {
+    const waiting = this.#waitingSetMedia;
+    this.#waitingSetMedia = null;
+    const host = this.#room!.participants.some((p) => p.peerId === this.#peerId && p.host);
+    return waiting !== null && host ? waiting : null;
+  }
+
   /** Ends the party (SDK.md §7.4). */
   #end(reason: EndReason, error: PartyError | null): void {
     if (this.#connection === "ended" || this.#connection === "idle") return;
@@ -1108,6 +1147,7 @@ export class WatchParty<T = unknown> {
     this.#own = null;
     this.#isOwnMedia = false;
     this.#pendingSetMedia = false;
+    this.#waitingSetMedia = null;
     this.#match = null;
     this.#choice = null;
     this.#mismatch = null;

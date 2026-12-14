@@ -639,6 +639,72 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §9.1, §10.2, §10.3, §12, §14: a setMedia called while one is in flight sends nothing and waits. Heat's
+	// epoch answers the one in flight: it is own media by the descriptor in flight, and then Ronin goes out, before
+	// the status the snapshot triggers. Ronin is lost on a drop; the same-epoch joined lists the party as host, so it
+	// goes again right after the status. Its epoch is own media under its ref and binds p1, attached with "ronin".
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a setMedia called while one is in flight goes out once that is answered, and again after a same-epoch resume", s)
+		room := tr.hostJoined()
+		tr.do(player("p1", "positionMs", 0, "paused", true, "durationMs", rsRonin().DurationMs, "canSetRate", true), out{})
+		tr.do(call("attachPlayer", "player", "p1", "ref", "ronin"), out{})
+		tr.do(advance(1000), out{})
+		heatMsg := o("type", "setMedia", "media", heat(), "positionMs", 0)
+		roninMsg := o("type", "setMedia", "media", rsRonin(), "positionMs", 0)
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(heatMsg)})
+		tr.do(call("setMedia", "media", rsRonin(), "ref", "ronin"), out{})
+		room.Rev, room.Epoch, room.Phase, room.AtMs, room.WaitingOn = 2, 1, "waiting", tr.relayNow(), []string{"ann"}
+		tr.do(recv(room.withMedia(heat()).acted("media", "ann").msg()), out{
+			Event: objs(evAction("media", "ann", true, 2)),
+			Send:  objs(roninMsg, tr.status(1, "loading", matchOf("matched", 0))),
+			State: state("room", 2, "media", "Heat", "match", matchOf("matched", 0), "choice", choice("", "heat"),
+				"player", "loading"),
+		})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		back := newRoom(3, tr.relayNow(), annHost.reported("loading", matchOf("matched", 0)))
+		back.Epoch, back.Phase = 1, "paused"
+		tr.do(recv(joinedMsg("ann", back, heat(), tr.relayNow())), out{
+			Send:  objs(tr.status(1, "loading", matchOf("matched", 0)), roninMsg),
+			State: state("connection", "connected", "room", 3, "choice", choice("", "heat"), "player", "loading"),
+		})
+		back.Rev, back.Epoch, back.Phase, back.AtMs, back.WaitingOn = 4, 2, "waiting", tr.relayNow(), []string{"ann"}
+		tr.do(recv(back.withMedia(rsRonin()).acted("media", "ann").msg()), out{
+			Event:   objs(evAction("media", "ann", true, 4)),
+			Command: objs(cmd("p1", "setRate", "rate", 1)),
+			Send:    objs(tr.status(2, "ready", matchOf("matched", 0))),
+			State:   state("room", 4, "media", "Ronin", "choice", choice("", "ronin"), "player", "ready"),
+		})
+		add(tr)
+	}
+
+	// SDK.md §9.1, §10.2, §14: Heat is in flight and Ronin waits when the connection drops. The reconnect's joined
+	// starts Heat's epoch, which answers the one in flight and is own media, but lists Ben as host: the waiting Ronin
+	// is dropped, and nothing goes out but the status.
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a waiting setMedia is dropped when the answer of the one in flight finds the party no longer host", s)
+		tr.hostJoined()
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{
+			Send: objs(o("type", "setMedia", "media", heat(), "positionMs", 0)),
+		})
+		tr.do(call("setMedia", "media", rsRonin(), "ref", "ronin"), out{})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		back := newRoom(5, tr.relayNow(), ann.reported("loading", matchOf("matched", 0)), ben)
+		back.Epoch, back.Phase = 1, "paused"
+		tr.do(recv(joinedMsg("ann", back, heat(), tr.relayNow())), out{
+			Event: objs(evJoined("ben")),
+			Send:  objs(tr.status(1, "loading", matchOf("matched", 0))),
+			State: state("connection", "connected", "room", 5, "isHost", false, "media", "Heat",
+				"choice", choice("", "heat"), "match", matchOf("matched", 0)),
+		})
+		add(tr)
+	}
+
 	// SDK.md §8, §9.1, §10.2, §13, §14: a reconnect's joined whose epoch differs runs a new epoch: the offset set
 	// while reconnecting goes back to 0, the choice and candidates clear, the bound adapter unbinds and pauses once,
 	// and the other participant's media starts a search; the status right after joined reports it.

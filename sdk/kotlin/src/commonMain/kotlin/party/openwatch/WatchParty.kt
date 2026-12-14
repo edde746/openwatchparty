@@ -119,8 +119,10 @@ public class WatchParty<T> internal constructor(
     private var own: OwnMedia<T>? = null
     /** The current epoch holds the party's own media, as decided when it started (SDK.md §9.1). */
     private var ownEpoch = false
-    /** The text of this party's `setMedia` while it is pending (SDK.md §10.2), to send again after a resume (§14). */
+    /** The text of this party's `setMedia` in flight (SDK.md §10.2), to send again after a resume (§14). */
     private var pendingSetMedia: String? = null
+    /** The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2). */
+    private var waitingSetMedia: SetMediaCall<T>? = null
 
     private var match: Match? = null
     private var choice: Candidate<T>? = null
@@ -531,14 +533,19 @@ public class WatchParty<T> internal constructor(
         if (resumed && previous != null) participantEvents(previous, joined.room)
         // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
         if (!resumed || joined.room.epoch != epoch || joined.media != media) {
-            pendingSetMedia = null
+            // The new epoch answers the `setMedia` in flight and is checked against it; a waiting one is in flight
+            // next, sent after the status (SDK.md §10.2).
+            val waiting = takeWaitingSetMedia()
+            pendingSetMedia = waiting?.text
             newEpoch(joined.room.epoch, joined.media)
+            if (waiting != null) own = waiting.own
         }
-        // A `setMedia` still pending never reached the room: as host the party sends it again after the status, else
-        // it gives it up (SDK.md §14).
+        // A `setMedia` still in flight never reached the room: as host the party sends it again after the status, and
+        // a waiting one keeps waiting; else it gives both up (SDK.md §14).
         val resend = pendingSetMedia?.takeIf { joined.room.participants.any { it.peerId == joined.peerId && it.host } }
         if (resend == null && pendingSetMedia != null) {
             pendingSetMedia = null
+            waitingSetMedia = null
             rebind()
         }
         lastStatus = null
@@ -592,8 +599,11 @@ public class WatchParty<T> internal constructor(
         }
         room = next
         if (starts) {
-            pendingSetMedia = null
+            // The new epoch answers the `setMedia` in flight and is checked against it before a waiting one goes out.
+            val waiting = takeWaitingSetMedia()
+            pendingSetMedia = waiting?.text
             newEpoch(next.epoch, message.media)
+            waiting?.let(::sendSetMedia)
         }
         if (previous != null) participantEvents(previous, next)
         val action = message.action
@@ -627,13 +637,18 @@ public class WatchParty<T> internal constructor(
         val exception = PartyException(error.code, error.message, error.re)
         if (error.re != null && error.re == holdRe) endHold()
         if (error.re == "setMedia" && pendingSetMedia != null) {
-            // The binding rule, then a step (SDK.md §10.2).
-            pendingSetMedia = null
-            rebind()
-            updatePlayer()
-            publish()
-            requestStatus()
-            step()
+            val waiting = takeWaitingSetMedia()
+            if (waiting != null) {
+                sendSetMedia(waiting)
+            } else {
+                // The binding rule, then a step (SDK.md §10.2).
+                pendingSetMedia = null
+                rebind()
+                updatePlayer()
+                publish()
+                requestStatus()
+                step()
+            }
         }
         if (error.re != "create" && error.re != "join" && error.re != "resume") _events.tryEmit(PartyEvent.Error(exception))
     }
@@ -1390,6 +1405,9 @@ public class WatchParty<T> internal constructor(
      * attached with [ref] binds without reopening.
      *
      * The party keeps its own copy of [media], so changing the app's maps or JSON afterwards changes nothing.
+     *
+     * One `setMedia` is in flight at a time: a call before the relay answered the last one waits, and the latest such
+     * call goes out once it is answered (SDK.md §10.2).
      */
     public fun setMedia(media: Media, ref: T, positionMs: Long = 0) {
         requireMember()
@@ -1397,21 +1415,46 @@ public class WatchParty<T> internal constructor(
         val shared = ownCopy(media)
         checkMedia(shared)?.let { throw PartyException(PartyException.INVALID_MESSAGE, it) }
         if (positionMs !in 0..Owp.MAX_INT) throw PartyException(PartyException.INVALID_MESSAGE, "positionMs is negative or beyond 2^53 − 1")
-        own = OwnMedia(shared, Candidate(id = "", ref = ref, durationMs = shared.durationMs))
-        val text = Out.setMedia(shared.toJson(), positionMs)
-        pendingSetMedia = text
+        val call = SetMediaCall(
+            OwnMedia(shared, Candidate(id = "", ref = ref, durationMs = shared.durationMs)),
+            Out.setMedia(shared.toJson(), positionMs),
+        )
+        // One `setMedia` is in flight at a time: a further call waits for its answer (SDK.md §10.2).
+        if (pendingSetMedia != null) {
+            waitingSetMedia = call
+            return
+        }
+        sendSetMedia(call)
         rebind()
         updatePlayer()
         publish()
-        send(text)
         // Unbinding may change the reported player (SDK.md §10.3).
         requestStatus()
     }
 
+    /** Stops the media, as host. A [setMedia] waiting for the one in flight is dropped (SDK.md §10.2). */
     public fun clearMedia() {
         requireMember()
         requireHost()
+        waitingSetMedia = null
         send(Out.clearMedia())
+    }
+
+    /** Sends [call] as the `setMedia` in flight, which is own media from now on (SDK.md §9.1, §10.2). */
+    private fun sendSetMedia(call: SetMediaCall<T>) {
+        own = call.own
+        pendingSetMedia = call.text
+        send(call.text)
+    }
+
+    /**
+     * Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
+     * list this party as host (SDK.md §10.2).
+     */
+    private fun takeWaitingSetMedia(): SetMediaCall<T>? {
+        val waiting = waitingSetMedia
+        waitingSetMedia = null
+        return waiting?.takeIf { room?.participants?.any { it.peerId == peerId && it.host } == true }
     }
 
     public fun setControl(mode: Control) {
@@ -1691,6 +1734,7 @@ public class WatchParty<T> internal constructor(
         own = null
         ownEpoch = false
         pendingSetMedia = null
+        waitingSetMedia = null
         match = null
         choice = null
         mismatch = null
@@ -1734,6 +1778,9 @@ public class WatchParty<T> internal constructor(
 
     /** [media] as this party last sent it in `setMedia`, and [choice], the app's file for it. */
     private class OwnMedia<T>(val media: Media, val choice: Candidate<T>)
+
+    /** A `setMedia` call: [own] once sent, and the message [text]. */
+    private class SetMediaCall<T>(val own: OwnMedia<T>, val text: String)
 
     /** A status 4000 or a `closed` after a resume attempt's `joined`: the party ends with [reason] (SDK.md §14). */
     private class Ending(val reason: EndReason) : Exception()
