@@ -151,6 +151,9 @@ public class WatchParty<T> internal constructor(
     private var attachedRef: T? = null
     private var away = false
     private var bound = false
+
+    /** Counts the bindings, so a command's late outcome can tell whether the binding it ran under still holds. */
+    private var binding = 0
     /** The bound adapter refused to start: a `play` the SDK issued threw and it read paused (SDK.md §10.2). */
     private var blocked = false
     private var appliedRate = 1.0
@@ -847,7 +850,8 @@ public class WatchParty<T> internal constructor(
      * So attach once per file the player opens. A file opened for a choice that has since changed stays unbound.
      *
      * Attaching another adapter releases the attached one, as [detachPlayer] does. Attaching the same adapter again
-     * replaces its ref and keeps its queued commands.
+     * with the same ref keeps its queued commands. With another ref it drops those that haven't started, since they
+     * were for the old file.
      *
      * Attaching works while the party is idle or ended too. The adapter stays attached into the session that the next
      * [create] or [join] starts, also when that attempt fails. The party's end releases the adapter, so an app whose
@@ -860,6 +864,10 @@ public class WatchParty<T> internal constructor(
             lastSeekAtMs = null
             seekTookMs = null
             playTookMs = null
+        } else if (ref != attachedRef) {
+            // The player holds another file now: what was queued for the old one never runs on it (SDK.md §10.2).
+            lane(player)?.queue?.removeAll { !it.restore }
+            lastSeekAtMs = null
         }
         adapter = player
         attachedRef = ref
@@ -929,6 +937,7 @@ public class WatchParty<T> internal constructor(
     private fun bind() {
         val player = adapter ?: return
         bound = true
+        binding++
         nudging = false
         endCatchUp()
         val rate = room?.rate ?: 1.0
@@ -1127,16 +1136,19 @@ public class WatchParty<T> internal constructor(
                     command(player) { setRate(action.rate) }
                 }
                 is StepAction.Seek -> seekCommand(player, action.positionMs)
-                StepAction.Play -> command(player) {
-                    // Timed from the call to its return: a play that returns on the attached adapter sets the play
-                    // duration (SDK.md §11.1).
-                    val at = clock.nowMs()
-                    try {
-                        play()
-                        if (this === adapter) playTookMs = clock.nowMs() - at
-                    } catch (e: Exception) {
-                        if (e is CancellationException) currentCoroutineContext().ensureActive()
-                        refusedToPlay(this, e)
+                StepAction.Play -> {
+                    val issued = binding
+                    command(player) {
+                        // Timed from the call to its return: a play that returns while its binding holds sets the
+                        // play duration (SDK.md §11.1).
+                        val at = clock.nowMs()
+                        try {
+                            play()
+                            if (bound && issued == binding) playTookMs = clock.nowMs() - at
+                        } catch (e: Exception) {
+                            if (e is CancellationException) currentCoroutineContext().ensureActive()
+                            refusedToPlay(this, issued, e)
+                        }
                     }
                 }
             }
@@ -1147,9 +1159,12 @@ public class WatchParty<T> internal constructor(
         requestStatus()
     }
 
-    /** A `play` the SDK issued threw: the player refused to start when it still reads paused (SDK.md §10.2). */
-    private fun refusedToPlay(player: PlayerAdapter, error: Exception) {
-        if (blocked || player !== adapter || !bound || !player.paused || room?.phase != Phase.PLAYING) return
+    /**
+     * A `play` the SDK issued under [issued] threw: the player refused to start when that binding still holds and the
+     * player still reads paused (SDK.md §10.2).
+     */
+    private fun refusedToPlay(player: PlayerAdapter, issued: Int, error: Exception) {
+        if (blocked || !bound || issued != binding || !player.paused || room?.phase != Phase.PLAYING) return
         blocked = true
         updatePlayer()
         publish()

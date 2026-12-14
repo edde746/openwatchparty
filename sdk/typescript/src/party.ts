@@ -173,6 +173,8 @@ export class WatchParty<T = unknown> {
   #adapterRef: T | undefined = undefined;
   #away = false;
   #bound = false;
+  /** Counts the bindings, so a command's late outcome can tell whether the binding it ran under still holds. */
+  #binding = 0;
   /** The bound player refused to start (SDK.md §10.2). */
   #blocked = false;
   #appliedRate = 1;
@@ -370,7 +372,8 @@ export class WatchParty<T = unknown> {
    *
    * The SDK follows the room with this player only while `state.choice.ref === ref` and the current media matched
    * (SDK.md §10.2). A player still holding an earlier choice's file is therefore never commanded. Attaching the same
-   * player again replaces its ref and keeps its commands.
+   * player again with the same ref keeps its queued commands. With another ref it drops those that haven't started,
+   * since they were for the old file.
    *
    * It works outside a room too. A player attached while idle or after `ended` is followed in the next session. The
    * party's end releases the player, so after `ended`, attach a player that still has its file open again.
@@ -382,6 +385,10 @@ export class WatchParty<T = unknown> {
       this.#lastSeekAt = null;
       this.#seekTookMs = null;
       this.#playTookMs = null;
+    } else if (ref !== this.#adapterRef) {
+      // The player holds another file now: what was queued for the old one never runs on it (SDK.md §10.2).
+      this.#dropQueued(player);
+      this.#lastSeekAt = null;
     }
     this.#adapter = player;
     this.#adapterRef = ref;
@@ -1255,6 +1262,7 @@ export class WatchParty<T = unknown> {
   #bind(): void {
     const adapter = this.#adapter!;
     this.#bound = true;
+    this.#binding++;
     this.#nudging = false;
     this.#endCatchUp();
     const rate = this.#room?.rate ?? 1;
@@ -1309,12 +1317,17 @@ export class WatchParty<T = unknown> {
     this.#adapter = null;
     this.#adapterRef = undefined;
     this.#stepWanted = false;
-    const lane = this.#lanes.get(adapter);
-    if (lane !== undefined) lane.jobs = lane.jobs.filter((j) => j.kind === "restore");
+    this.#dropQueued(adapter);
     const rate = this.#room?.rate;
     if (nudging && rate !== undefined && typeof adapter.setRate === "function") {
       this.#enqueue(adapter, (a) => a.setRate?.(rate), "restore");
     }
+  }
+
+  /** Drops the adapter's commands that haven't started, except a restore (SDK.md §10.2, §11.2). */
+  #dropQueued(adapter: PlayerAdapter): void {
+    const lane = this.#lanes.get(adapter);
+    if (lane !== undefined) lane.jobs = lane.jobs.filter((j) => j.kind === "restore");
   }
 
   /** Resolves once no released adapter has a command running or queued; at once when none has. */
@@ -1430,9 +1443,11 @@ export class WatchParty<T = unknown> {
         case "seek":
           this.#seek(adapter, action.positionMs);
           break;
-        case "play":
-          this.#enqueue(adapter, (a) => this.#play(a));
+        case "play": {
+          const binding = this.#binding;
+          this.#enqueue(adapter, (a) => this.#play(a, binding));
           break;
+        }
       }
     }
     // A start further away than the longest timer (SDK.md §2) gets that timer; the step it runs works out the rest.
@@ -1477,18 +1492,18 @@ export class WatchParty<T = unknown> {
   }
 
   /**
-   * A step's play, timed from the call to its return (SDK.md §11.1): one that returns on the attached adapter sets the
-   * play duration. A play that throws while the bound adapter then reads paused means the player refused to start,
-   * such as a browser that wants a user gesture: the player is blocked, reported as loading, and the app hears it once
-   * (SDK.md §10.2).
+   * A step's play under `binding`, timed from the call to its return (SDK.md §11.1): one that returns while that
+   * binding holds sets the play duration. A play that throws while that binding holds and the adapter then reads paused
+   * means the player refused to start, such as a browser that wants a user gesture: the player is blocked, reported as
+   * loading, and the app hears it once (SDK.md §10.2).
    */
-  async #play(adapter: PlayerAdapter): Promise<void> {
+  async #play(adapter: PlayerAdapter, binding: number): Promise<void> {
     const at = this.#env.nowMs();
     try {
       await adapter.play();
-      if (adapter === this.#adapter) this.#playTookMs = this.#env.nowMs() - at;
+      if (this.#bound && binding === this.#binding) this.#playTookMs = this.#env.nowMs() - at;
     } catch (error) {
-      const refused = adapter === this.#adapter && this.#bound && adapter.paused && this.#room?.phase === "playing";
+      const refused = this.#bound && binding === this.#binding && adapter.paused && this.#room?.phase === "playing";
       if (!refused || this.#blocked) return;
       this.#blocked = true;
       this.#changed();

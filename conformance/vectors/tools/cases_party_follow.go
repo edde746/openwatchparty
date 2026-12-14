@@ -637,6 +637,31 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §10.2, §11.1, §11.2: a catch-up's pause runs and its seek waits behind it when the app opens another file
+	// in p1 and attaches it with that file's ref: the seek, queued for the old file, is dropped, and the adapter unbinds.
+	// The pause finishes and nothing else reaches p1. Attached again with heat-a, it binds, and its catch-up seeks at
+	// once: the dropped seek started no cooldown.
+	{
+		tr := newTrace("attaching the same adapter with another ref drops the commands queued for the old file and its cooldown", setup())
+		tr.guestFollowing("host", false)
+		tr.do(advance(2000), out{})
+		tr.do(hold("p1"), out{})
+		tr.do(player("p1", "positionMs", 618_000), out{})
+		tr.do(call("playerChanged"), out{
+			Command: objs(cmd("p1", "pause")),
+			Send:    objs(tr.status(2, "loading", m500)),
+			State:   state("player", "loading"),
+		})
+		tr.do(call("attachPlayer", "player", "p1", "ref", "heat-b"), out{State: state("player", "loading")})
+		tr.do(finish("p1"), out{})
+		tr.do(advance(500), out{})
+		tr.do(call("attachPlayer", "player", "p1", "ref", "heat-a"), out{
+			Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "seek", "positionMs", 613_000)),
+			Send:    objs(tr.status(2, "ready", m500)),
+		})
+		add(tr)
+	}
+
 	// SDK.md §11.2, §10.2 rule 7: seekAccuracyMs raises the seek thresholds: a 3000 ms drift with accuracy 5000 is
 	// nudged, not seeked; held 3000 ms from the hold point the player is ready and isn't seeked. With accuracy 0 the
 	// same distance makes it loading, and the hold's seek brings it to the hold point.

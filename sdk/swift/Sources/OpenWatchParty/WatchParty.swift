@@ -173,6 +173,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var attachedRef: Ref?
     private var away = false
     private var bound = false
+    /// Counts the bindings, so a command's late outcome can tell whether the binding it ran under still holds.
+    private var binding = 0
     /// The bound adapter refused to start: a `play` the SDK issued threw and it read paused (SDK.md §10.2).
     private var blocked = false
     private var appliedRate = 1.0
@@ -856,7 +858,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// for a choice that has since changed stays unbound.
     ///
     /// Attaching another adapter releases the one attached before, as `detachPlayer` does. Attaching the same adapter
-    /// again replaces its ref and keeps its queued commands.
+    /// again with the same ref keeps its queued commands. With another ref it drops those that haven't started, since
+    /// they were for the old file.
     ///
     /// The call works while the party is idle or ended too. The adapter stays attached into the session that the next
     /// `create`, `join` or `resume` starts, also when an attempt fails.
@@ -869,6 +872,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             lastSeekAtMs = nil
             seekTookMs = nil
             playTookMs = nil
+        } else if ref != attachedRef {
+            // The player holds another file now: what was queued for the old one never runs on it (SDK.md §10.2).
+            lane(player)?.queue.removeAll { !$0.restore }
+            lastSeekAtMs = nil
         }
         adapter = player
         attachedRef = ref
@@ -932,6 +939,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func bind() {
         guard let player = adapter else { return }
         bound = true
+        binding += 1
         nudging = false
         endCatchUp()
         let rate = room?.rate ?? 1
@@ -1101,15 +1109,16 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             case .seek(let positionMs):
                 seekCommand(player, positionMs)
             case .play:
+                let issued = binding
                 command(player) { [self] p in
-                    // Timed from the call to its return: a play that returns on the attached adapter sets the play
+                    // Timed from the call to its return: a play that returns while its binding holds sets the play
                     // duration (SDK.md §11.1).
                     let at = clock.nowMs()
                     do {
                         try await p.play()
-                        if p === adapter { playTookMs = clock.nowMs() - at }
+                        if bound && issued == binding { playTookMs = clock.nowMs() - at }
                     } catch {
-                        refusedToPlay(p, error)
+                        refusedToPlay(p, issued, error)
                     }
                 }
             }
@@ -1120,9 +1129,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         requestStatus()
     }
 
-    /// A `play` the SDK issued threw: the player refused to start when it still reads paused (SDK.md §10.2).
-    private func refusedToPlay(_ player: any PlayerAdapter, _ error: any Error) {
-        guard !blocked, player === adapter, bound, player.paused, room?.phase == .playing else { return }
+    /// A `play` the SDK issued under `issued` threw: the player refused to start when that binding still holds and the
+    /// player still reads paused (SDK.md §10.2).
+    private func refusedToPlay(_ player: any PlayerAdapter, _ issued: Int, _ error: any Error) {
+        guard !blocked, bound, issued == binding, player.paused, room?.phase == .playing else { return }
         blocked = true
         updatePlayer()
         publish()

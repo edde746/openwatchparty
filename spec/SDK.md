@@ -766,7 +766,13 @@ Away is set by `detachPlayer`, unless that call names an adapter that isn't atta
 
 `attachPlayer(player, ref)` attaches `player` as the player of `ref`. The `ref` is that of the file the player has open. Normally that is `state.choice.ref` exactly as published, or, as host, the `ref` passed to `setMedia`.
 
-Another attached adapter is released first, as §11.2 describes. The adapter already attached keeps its lane and queued commands, and takes the new `ref`. `attachPlayer` clears away, re-evaluates binding and steps as §11.1 says.
+Another attached adapter is released first, as §11.2 describes. The adapter already attached keeps its lane and takes the new `ref`. With the same `ref` it keeps its queued commands too. With another `ref` it holds another file, so nothing queued for the old file may reach it:
+
+- Its commands that haven't started are dropped, except a rate restore of §11.2.
+- A command already running finishes, and its outcome is ignored.
+- The time of its last seek is cleared, so the old file's cooldown doesn't apply. The seek and play durations of §11.1 stay, since they belong to the adapter.
+
+`attachPlayer` clears away, re-evaluates binding and steps as §11.1 says.
 
 `attachPlayer` works while `idle` or `ended` too, and an adapter attached then stays attached into the next session (§7.2).
 
@@ -799,7 +805,7 @@ When it stops being pending, the SDK re-evaluates binding and steps. So a host m
 
 #### Blocked
 
-Blocked means the player refused to start. It turns true when a `play` the SDK issued on the bound adapter throws and the adapter then reads `paused`. A browser does this when its autoplay policy wants a user gesture. When blocked turns true, the SDK emits the `PlayBlocked` event of §15.
+Blocked means the player refused to start. It turns true when a `play` the SDK issued on the bound adapter throws while that binding still holds, and the adapter then reads `paused`. A browser does this when its autoplay policy wants a user gesture. When blocked turns true, the SDK emits the `PlayBlocked` event of §15.
 
 Blocked turns false when the adapter's `paused` reads false, on unbinding, and when the room's `phase` isn't `playing`.
 
@@ -891,13 +897,13 @@ The seek duration is how long the adapter takes to land a seek. The SDK times ea
 
 - It didn't throw.
 - No later SDK seek was issued while it ran.
-- Its adapter is still the attached one.
+- Its adapter is still the attached one, with the ref it had when the seek was issued.
 
 The duration belongs to the adapter, as the time of the last seek does: attaching another adapter clears both, and so does the start of a session.
 
 #### Play duration
 
-The play duration is how long the adapter takes to start playing. The SDK times each `play` a step issues on the attached adapter, on the local clock, from the moment the adapter's `play` is called to the moment it returns. A finished play sets the duration when it didn't throw and its adapter is still the attached one.
+The play duration is how long the adapter takes to start playing. The SDK times each `play` a step issues on the attached adapter, on the local clock, from the moment the adapter's `play` is called to the moment it returns. A finished play sets the duration when it didn't throw and the binding of §10.2 it was issued under still holds.
 
 Like the seek duration, the play duration belongs to the adapter: attaching another adapter clears it, and so does the start of a session.
 

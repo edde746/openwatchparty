@@ -904,7 +904,8 @@ final class WatchParty<T> {
   /// - No [setMedia] of this party is pending.
   ///
   /// A later choice with the same ref is followed without another attach. Attach again after opening another file. If
-  /// this adapter is already attached, only its ref changes.
+  /// this adapter is already attached, its ref changes. With another ref, its queued commands that haven't started are
+  /// dropped, since they were for the old file.
   ///
   /// Attaching works outside a room too. An adapter attached while idle or after [EndedEvent] is followed in the
   /// session that the next [create] or [join] starts. The party's end releases the adapter, so if the player keeps its
@@ -915,6 +916,11 @@ final class WatchParty<T> {
     final _Lane lane;
     if (previous != null && identical(previous.adapter, player)) {
       lane = previous;
+      if (ref != _attached!.ref) {
+        // The player holds another file now: what was queued for the old one never runs on it (SDK.md §10.2).
+        _dropWaiting(lane);
+        _lastSeekAt = null;
+      }
     } else {
       if (previous != null) _release(previous);
       _unbind();
@@ -1035,11 +1041,7 @@ final class WatchParty<T> {
   /// The SDK leaves [lane]'s adapter (SDK.md §11.2): its commands that haven't started are dropped, and one the SDK
   /// was nudging gets the room's rate as it is now, once. That command runs even after [close].
   void _release(_Lane lane) {
-    for (final command in lane.waiting) {
-      lane.pending--;
-      if (command.seek) lane.seeks--;
-    }
-    lane.waiting.clear();
+    _dropWaiting(lane);
     final room = _room;
     if (_bound && _nudging && room != null && lane.adapter.canSetRate) {
       final rate = room.rate;
@@ -1050,6 +1052,15 @@ final class WatchParty<T> {
     } else {
       _lanes.remove(lane.adapter);
     }
+  }
+
+  /// Drops [lane]'s commands that haven't started, except a restore (SDK.md §10.2, §11.2).
+  void _dropWaiting(_Lane lane) {
+    for (final command in lane.waiting) {
+      lane.pending--;
+      if (command.seek) lane.seeks--;
+    }
+    lane.waiting.clear();
   }
 
   /// Completes once no released adapter has a command queued or running; at once when none has.
@@ -1175,7 +1186,7 @@ final class WatchParty<T> {
         case PauseAction():
           _command(lane, (p) => p.pause());
         case PlayAction():
-          _command(lane, (_) => _play(lane, binding));
+          _command(lane, (p) => _play(p, binding));
         case SetRateAction(:final rate):
           _appliedRate = rate;
           _command(lane, (p) => p.setRate(rate));
@@ -1185,16 +1196,15 @@ final class WatchParty<T> {
     }
   }
 
-  /// A step's `play` on [lane]'s adapter, bound by [binding], timed from the call to its return: one that returns on
-  /// the attached adapter sets the play duration (SDK.md §11.1). When it throws and the player still reads paused while
-  /// that binding holds and the room plays, the player refused to start: blocked, with one [PlayBlockedEvent] (SDK.md
+  /// A step's `play` on the adapter bound by [binding], timed from the call to its return: one that returns while that
+  /// binding holds sets the play duration (SDK.md §11.1). When it throws and the player still reads paused while that
+  /// binding holds and the room plays, the player refused to start: blocked, with one [PlayBlockedEvent] (SDK.md
   /// §10.2).
-  Future<void> _play(_Lane lane, int binding) async {
-    final player = lane.adapter;
+  Future<void> _play(PlayerAdapter player, int binding) async {
     final at = _nowMs();
     try {
       await player.play();
-      if (identical(lane, _attached?.lane)) _playTookMs = _nowMs() - at;
+      if (_bound && binding == _binding) _playTookMs = _nowMs() - at;
     } on Object catch (error) {
       if (_blocked || !_bound || binding != _binding || _room?.phase != Phase.playing || !player.paused) return;
       _blocked = true;
