@@ -148,18 +148,15 @@ func reconcile(_ input: StepInput) -> StepOutput {
     }
 
     let size = abs(drift)
-    var far = false
+    let far = size > catchUpThreshold(canSetRate: input.canSetRate, seekAccuracyMs: input.seekAccuracyMs)
     if input.canSetRate {
-        if size > max(Owp.seekMs, input.seekAccuracyMs) {
+        if far {
             nudging = false
-            far = true
         } else if nudging {
             nudging = size >= Owp.nudgeExitMs
         } else if size > Owp.deadbandMs {
             nudging = true
         }
-    } else if size > max(Owp.seekOnlyMs, input.seekAccuracyMs) {
-        far = true
     }
     if far && cooled {
         // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait
@@ -191,6 +188,23 @@ func reconcile(_ input: StepInput) -> StepOutput {
     return StepOutput(
         actions: actions, nudging: nudging, playInMs: nil, catchUps: far || input.paused ? input.catchUps : 0
     )
+}
+
+/// Whether a player that follows the running room is too far from it to follow without a seek: past the step's seek
+/// threshold, and not with the room within its file's end margin (SDK.md §10.2 rule 10, §11.2).
+func farFromRoom(
+    room: Room, durationMs: Int64, nowMs: Int64, offsetMs: Int64,
+    playerPositionMs: Int64, playerDurationMs: Int64?, canSetRate: Bool, seekAccuracyMs: Int64
+) -> Bool {
+    let end = playerDurationMs.flatMap { $0 > 0 ? max(0, $0 - Owp.endMarginMs) : nil }
+    let target = max(0, room.position(durationMs: durationMs, at: nowMs) + offsetMs)
+    if let end, target >= end && playerPositionMs >= end { return false }
+    return abs(playerPositionMs - target) > catchUpThreshold(canSetRate: canSetRate, seekAccuracyMs: seekAccuracyMs)
+}
+
+/// The drift past which a running player is caught up with a seek rather than nudged or left alone (SDK.md §11.2).
+private func catchUpThreshold(canSetRate: Bool, seekAccuracyMs: Int64) -> Int64 {
+    max(canSetRate ? Owp.seekMs : Owp.seekOnlyMs, seekAccuracyMs)
 }
 
 /// The seek cooldown (SDK.md §11.2): 2000 ms from the last seek's start, or after `Owp.catchUpRetries` catch-ups in a

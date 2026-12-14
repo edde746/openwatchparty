@@ -143,18 +143,13 @@ internal fun reconcile(input: StepInput): StepOutput {
     if (input.buffering) return StepOutput(actions, nudging = nudging, playInMs = null, catchUps = input.catchUps)
 
     val size = abs(drift)
-    var far = false
+    val far = size > catchUpThreshold(input.canSetRate, input.seekAccuracyMs)
     if (input.canSetRate) {
         when {
-            size > maxOf(Owp.SEEK_MS, input.seekAccuracyMs) -> {
-                nudging = false
-                far = true
-            }
+            far -> nudging = false
             nudging -> nudging = size >= Owp.NUDGE_EXIT_MS
             size > Owp.DEADBAND_MS -> nudging = true
         }
-    } else if (size > maxOf(Owp.SEEK_ONLY_MS, input.seekAccuracyMs)) {
-        far = true
     }
     if (far && cooled) {
         // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait
@@ -180,6 +175,30 @@ internal fun reconcile(input: StepInput): StepOutput {
     // A catch-up has brought the player back only once it runs within the threshold.
     return StepOutput(actions, nudging = nudging, playInMs = null, catchUps = if (far || input.paused) input.catchUps else 0)
 }
+
+/**
+ * Whether a player that follows the running room is too far from it to follow without a seek: past the step's seek
+ * threshold, and not with the room within its file's end margin (SDK.md §10.2 rule 10, §11.2).
+ */
+internal fun farFromRoom(
+    room: Room,
+    durationMs: Long,
+    nowMs: Long,
+    offsetMs: Long,
+    playerPositionMs: Long,
+    playerDurationMs: Long?,
+    canSetRate: Boolean,
+    seekAccuracyMs: Long,
+): Boolean {
+    val end = playerDurationMs?.takeIf { it > 0 }?.let { maxOf(0L, it - Owp.END_MARGIN_MS) }
+    val target = maxOf(0L, room.positionAt(durationMs, nowMs) + offsetMs)
+    if (end != null && target >= end && playerPositionMs >= end) return false
+    return abs(playerPositionMs - target) > catchUpThreshold(canSetRate, seekAccuracyMs)
+}
+
+/** The drift past which a running player is caught up with a seek rather than nudged or left alone (SDK.md §11.2). */
+private fun catchUpThreshold(canSetRate: Boolean, seekAccuracyMs: Long): Long =
+    maxOf(if (canSetRate) Owp.SEEK_MS else Owp.SEEK_ONLY_MS, seekAccuracyMs)
 
 /**
  * The seek cooldown (SDK.md §11.2): 2000 ms from the last seek's start, or after [Owp.CATCH_UP_RETRIES] catch-ups in a

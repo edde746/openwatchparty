@@ -1240,6 +1240,21 @@ final class WatchParty<T> {
       final running = room.phase == Phase.playing && relayNow! >= room.atMs;
       return running && holdAt == null ? PlayerState.buffering : PlayerState.loading;
     }
+    // Following the running room needs a seek first, whether or not the step has queued it yet.
+    if (holdAt == null &&
+        relayNow != null &&
+        farFromRoom(
+          room: room,
+          durationMs: _media!.durationMs,
+          relayNowMs: relayNow,
+          offsetMs: _offsetMs,
+          playerPositionMs: adapter.positionMs,
+          playerDurationMs: adapter.durationMs,
+          canSetRate: adapter.canSetRate,
+          seekAccuracyMs: adapter.seekAccuracyMs,
+        )) {
+      return PlayerState.loading;
+    }
     return PlayerState.ready;
   }
 

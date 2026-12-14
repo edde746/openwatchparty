@@ -1164,6 +1164,14 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             let running = now.map { roomRunning(phase: room.phase, atMs: room.atMs, t: $0) } ?? false
             return running && !held ? .buffering : .loading
         }
+        // Following the running room needs a seek first, whether or not the step has queued it yet.
+        if !held, let now, let media, farFromRoom(
+            room: room, durationMs: media.durationMs, nowMs: now, offsetMs: offsetMs,
+            playerPositionMs: player.positionMs, playerDurationMs: player.durationMs,
+            canSetRate: player.canSetRate, seekAccuracyMs: accuracyMs(player)
+        ) {
+            return .loading
+        }
         return .ready
     }
 

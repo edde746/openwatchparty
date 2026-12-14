@@ -216,18 +216,15 @@ StepResult reconcileStep({
   if (player.buffering) return StepResult(actions, nudge, null, catchUps: catchUps);
 
   final size = drift.abs();
-  var far = false;
+  final far = size > _catchUpThreshold(player.canSetRate, accuracy);
   if (player.canSetRate) {
-    if (size > max(seekThresholdMs, accuracy)) {
+    if (far) {
       nudge = false;
-      far = true;
     } else if (nudge) {
       nudge = size >= nudgeExitMs;
     } else if (size > deadbandMs) {
       nudge = true;
     }
-  } else if (size > max(seekOnlyThresholdMs, accuracy)) {
-    far = true;
   }
   if (far && cooled) {
     // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait
@@ -254,6 +251,28 @@ StepResult reconcileStep({
   // A catch-up has brought the player back only once it runs within the threshold.
   return StepResult(actions, nudge, null, catchUps: far || player.paused ? catchUps : 0);
 }
+
+/// Whether a player that follows the running room is too far from it to follow without a seek: past the step's seek
+/// threshold, and not with the room within its file's end margin (SDK.md §10.2 rule 10, §11.2).
+bool farFromRoom({
+  required Room room,
+  required int durationMs,
+  required int relayNowMs,
+  required int offsetMs,
+  required int playerPositionMs,
+  required int? playerDurationMs,
+  required bool canSetRate,
+  required int seekAccuracyMs,
+}) {
+  final end = _end(playerDurationMs);
+  final target = max(0, room.positionAt(relayNowMs, durationMs) + offsetMs);
+  if (end != null && target >= end && playerPositionMs >= end) return false;
+  return (playerPositionMs - target).abs() > _catchUpThreshold(canSetRate, seekAccuracyMs);
+}
+
+/// The drift past which a running player is caught up with a seek rather than nudged or left alone (SDK.md §11.2).
+int _catchUpThreshold(bool canSetRate, int seekAccuracyMs) =>
+    max(canSetRate ? seekThresholdMs : seekOnlyThresholdMs, seekAccuracyMs);
 
 /// The seek cooldown (SDK.md §11.2): 2000 ms from the last seek's start, or after [catchUpRetries] catch-ups in a row, a
 /// backoff from its end that doubles with each further catch-up.

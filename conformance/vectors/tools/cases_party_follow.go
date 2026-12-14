@@ -603,8 +603,8 @@ func partyFollowTraces() []Case {
 
 	// SDK.md §10.2, §11.2: attachPlayer with the adapter already attached keeps its lane and its seek cooldown. p1's
 	// catch-up at 500 waits 250 ms for the room and plays; 250 ms after that seek, attached again, a 89250 ms drift
-	// gets no seek, nor at the tick at 1000. Another adapter starts without a cooldown and catches up at once; it
-	// waits 250 ms for the room and plays.
+	// gets no seek, nor at the tick at 1000, and reports loading (SDK.md §10.2 rule 10). Another adapter starts
+	// without a cooldown and catches up at once; it waits 250 ms for the room and plays.
 	{
 		tr := newTrace("re-attaching the same adapter keeps its seek cooldown; another adapter starts without one", setup())
 		tr.guestFollowing("host", false)
@@ -621,12 +621,11 @@ func partyFollowTraces() []Case {
 			State:   state("player", "ready"),
 		})
 		tr.do(player("p1", "positionMs", 700_000), out{})
-		tr.do(call("attachPlayer", "player", "p1", "ref", "heat-a"), out{State: state("player", "ready")})
-		tr.do(advance(250), out{})
+		tr.do(call("attachPlayer", "player", "p1", "ref", "heat-a"), out{State: state("player", "loading")})
+		tr.do(advance(250), out{Send: objs(tr.status(2, "loading", m500))})
 		tr.do(player("p2", "positionMs", 700_000, "paused", false, "durationMs", heatMs+500, "canSetRate", true), out{})
 		tr.do(call("attachPlayer", "player", "p2", "ref", "heat-a"), out{
 			Command: objs(cmd("p2", "setRate", "rate", 1), cmd("p2", "pause"), cmd("p2", "seek", "positionMs", 611_250)),
-			Send:    objs(tr.status(2, "loading", m500)),
 			State:   state("player", "loading"),
 		})
 		tr.do(advance(250), out{
@@ -657,7 +656,6 @@ func partyFollowTraces() []Case {
 		tr.do(advance(500), out{})
 		tr.do(call("attachPlayer", "player", "p1", "ref", "heat-a"), out{
 			Command: objs(cmd("p1", "setRate", "rate", 1), cmd("p1", "seek", "positionMs", 613_000)),
-			Send:    objs(tr.status(2, "ready", m500)),
 		})
 		add(tr)
 	}
@@ -763,9 +761,10 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
-	// SDK.md §12: the host commands send their messages; transferHost and kick accept a disconnected participant and
-	// the party itself; play and the host commands hold no step (playerChanged() nudges right after); setRate's
-	// local effect sets the adapter's rate and holds the steps.
+	// SDK.md §12, §10.2 rule 10: the host commands send their messages; transferHost and kick accept a disconnected
+	// participant and the party itself; play and the host commands hold no step (playerChanged() nudges right after);
+	// setRate's local effect sets the adapter's rate and holds the steps, and the player, 5000 ms ahead of the
+	// running room meanwhile, reports loading.
 	{
 		tr := newTrace("host commands send their messages and hold nothing; the participant check takes a disconnected entry and the party itself", setup())
 		room := followHostPlaying(tr)
@@ -788,7 +787,7 @@ func partyFollowTraces() []Case {
 			Send:    objs(o("type", "rate", "rate", 1.5)),
 		})
 		tr.do(player("p1", "positionMs", 5000), out{})
-		tr.do(call("playerChanged"), out{})
+		tr.do(call("playerChanged"), out{Send: objs(tr.status(1, "loading", matchOf("matched", 0)))})
 		tr.do(call("clearMedia"), out{Send: objs(o("type", "clearMedia"))})
 		tr.do(call("end"), out{Send: objs(o("type", "end"))})
 		add(tr)
@@ -858,9 +857,10 @@ func partyFollowTraces() []Case {
 
 	// SDK.md §12, §10.2 rule 5, §16.6, §11.1, §11.2: seek(ms) seeks the bound adapter to ms and counts as an SDK seek:
 	// the player state is loading from the call until the seek lands (published at once, sent when the spacing is
-	// up), the step's seek cooldown runs from the call, and the seek's 250 ms are its duration. An error with re seek
-	// at 2000 ends the hold: 1750 ms after the local seek a 9500 ms drift gets no seek; the tick at 2500 catches up
-	// with a lead of 250 + 250 ms and the player starts 500 ms later.
+	// up), the step's seek cooldown runs from the call, and the seek's 250 ms are its duration. The landed seek leaves
+	// p1 9500 ms ahead of the running room, so it stays loading (rule 10). An error with re seek at 2000 ends the
+	// hold: 1750 ms after the local seek that drift gets no seek; the tick at 2500 catches up with a lead of 250 +
+	// 250 ms and the player starts 500 ms later, ready.
 	{
 		tr := newTrace("a local seek counts as an SDK seek: loading until it lands, and the step's seek cooldown starts at the call", setup())
 		tr.guestFollowing("everyone", false)
@@ -871,14 +871,11 @@ func partyFollowTraces() []Case {
 			State:   state("player", "loading"),
 		})
 		tr.do(advance(250), out{Send: objs(tr.status(2, "loading", m500))})
-		tr.do(finish("p1"), out{State: state("player", "ready")})
-		tr.do(advance(250), out{Send: objs(tr.status(2, "ready", m500))})
+		tr.do(finish("p1"), out{State: state("player", "loading")})
+		tr.do(advance(250), out{})
 		tr.do(advance(1250), out{})
 		tr.do(recv(refusal("rate_limited", "slow down", "seek")), out{Event: objs(followEvError("rate_limited", "seek"))})
-		tr.do(advance(500), out{
-			Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 613_000)),
-			Send:    objs(tr.status(2, "loading", m500)),
-		})
+		tr.do(advance(500), out{Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 613_000))})
 		tr.do(advance(499), out{})
 		tr.do(advance(1), out{Command: objs(cmd("p1", "play")), Send: objs(tr.status(2, "ready", m500))})
 		add(tr)
@@ -943,9 +940,11 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
-	// SDK.md §10.2, §11.1, §11.2: with rate control the bind's setRate runs first and the step waits for it; the
-	// catch-up seek it then queues takes 3000 ms and lands 2750 ms behind, past the 2000 ms threshold; the second seek
-	// leads by 3000 + 750 ms, takes 3000 ms too and lands 750 ms ahead; p1 waits and starts in step, with no nudge.
+	// SDK.md §10.2, §11.1, §11.2: with rate control the bind's setRate runs first and the step waits for it. Meanwhile
+	// p1, 610000 ms from the running room, is loading (rule 10): its next action has to be a seek, though none is
+	// queued yet. The catch-up seek queued at local 250 takes 3000 ms and lands 2750 ms behind, past the 2000 ms
+	// threshold; the second seek leads by 3000 + 750 ms, takes 3000 ms too and lands 750 ms ahead; p1 waits and starts
+	// in step, with no nudge.
 	{
 		tr := newTrace("catch-up: with rate control, a player whose seeks take 3000 ms reaches the room in two seeks", setup())
 		tr.guestJoined(trCode, playingRoom("host"), heat())
@@ -954,14 +953,14 @@ func partyFollowTraces() []Case {
 		tr.do(hold("p1"), out{})
 		tr.do(answer(candidate("heat-a", "durationMs", heatMs+500)), out{
 			Command: objs(cmd("p1", "setRate", "rate", 1)),
-			State:   state("match", m500, "player", "ready"),
+			State:   state("match", m500, "player", "loading"),
 		})
-		tr.do(hold("p1"), out{})
-		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 610_250)), State: state("player", "loading")})
 		tr.do(advance(250), out{Send: objs(tr.status(2, "loading", m500))})
-		tr.do(advance(2750), out{})
 		tr.do(hold("p1"), out{})
-		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 616_750))})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 610_500)), State: state("player", "loading")})
+		tr.do(advance(3000), out{})
+		tr.do(hold("p1"), out{})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 617_000))})
 		tr.do(advance(3000), out{})
 		tr.do(finish("p1"), out{})
 		tr.do(advance(749), out{})
@@ -1014,7 +1013,8 @@ func partyFollowTraces() []Case {
 	// lands 250 ms behind at local 750 and plays; the play returns at 3750, 3250 ms behind, and that paused reading
 	// didn't end the count. The second catch-up leads by 500 + 3000 + 875 ms, to 618125, lands at once, and waits
 	// 4375 − 3000 ms: the play goes out at 5125, 3000 ms before the room reaches p1, and p1 starts in step at 8125.
-	// No further catch-up follows.
+	// It is loading while more than 2000 ms from the running room (SDK.md §10.2 rule 10), so ready from the tick at
+	// 6500 on. No further catch-up follows.
 	{
 		tr := newTrace("catch-up: a player that takes 3000 ms to start plays that much early and stays in step", setup())
 		tr.guestFollowing("host", false)
@@ -1032,50 +1032,42 @@ func partyFollowTraces() []Case {
 			Send:    objs(tr.status(2, "ready", m500)),
 			State:   state("player", "ready"),
 		})
-		tr.do(advance(3000), out{})
-		tr.do(finish("p1"), out{
-			Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 618_125)),
-			Send:    objs(tr.status(2, "loading", m500)),
-			State:   state("player", "loading"),
-		})
+		tr.do(advance(3000), out{Send: objs(tr.status(2, "loading", m500)), State: state("player", "loading")})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 618_125))})
 		tr.do(advance(1374), out{})
 		tr.do(hold("p1"), out{})
-		tr.do(advance(1), out{
-			Command: objs(cmd("p1", "play")),
-			Send:    objs(tr.status(2, "ready", m500)),
-			State:   state("player", "ready"),
-		})
-		tr.do(advance(3000), out{})
+		tr.do(advance(1), out{Command: objs(cmd("p1", "play")), State: state("player", "loading")})
+		tr.do(advance(3000), out{Send: objs(tr.status(2, "ready", m500)), State: state("player", "ready")})
 		tr.do(finish("p1"), out{State: state("roomPositionMs", 618_125)})
 		tr.do(advance(5000), out{})
 		add(tr)
 	}
 
 	// SDK.md §11.2, §13: setOffset ends a catch-up: p1, waiting 3125 ms ahead, is 8125 ms ahead of the new target and
-	// plays at once, since its last seek is within the cooldown; the tick at 4500 seeks it back with the lead of that
-	// last seek, which took 0 ms.
+	// plays at once, since its last seek is within the cooldown, and reports loading that far from the room (SDK.md
+	// §10.2 rule 10); the tick at 4500 seeks it back with the lead of that last seek, which took 0 ms.
 	{
 		tr := newTrace("catch-up: setOffset ends the wait, and the player follows the new target", setup())
 		followCatchUp(tr)
 		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 615_625))})
 		tr.do(call("setOffset", "ms", -5000), out{
 			Command: objs(cmd("p1", "play")),
-			Send:    objs(followStatus(2, "ready", m500, -5000, 0)),
-			State:   state("offsetMs", -5000, "player", "ready"),
+			Send:    objs(followStatus(2, "loading", m500, -5000, 0)),
+			State:   state("offsetMs", -5000, "player", "loading"),
 		})
 		tr.do(advance(1999), out{})
 		tr.do(advance(1), out{
 			Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 609_750)),
-			Send:    objs(followStatus(2, "loading", m500, -5000, 0)),
 			State:   state("player", "loading"),
 		})
 		add(tr)
 	}
 
 	// SDK.md §10.3, §11.2: seeks that take longer each time (2500, 6000, 9000 ms) land behind three times in a row,
-	// loading throughout (the heartbeat repeats it at 15250). After the third, p1 plays 1500 ms behind and the next
-	// seek waits for the backoff, 5000 ms after the last seek ended (local 22500), leading by 9000 + 2250 ms. That
-	// seek takes 9000 ms too and lands 2250 ms ahead: p1 waits for the room and plays in step.
+	// loading throughout (the heartbeat repeats it at 15250 and 30250). After the third, p1 plays 1500 ms behind,
+	// still past the seek-only threshold and so loading, and the next seek waits for the backoff, 5000 ms after the
+	// last seek ended (local 22500), leading by 9000 + 2250 ms. That seek takes 9000 ms too and lands 2250 ms ahead:
+	// p1 waits for the room and plays in step, ready.
 	{
 		tr := newTrace("catch-up: after three catch-ups in a row the next waits 5000 ms from the last seek's end", setup())
 		followCatchUp(tr)
@@ -1085,21 +1077,13 @@ func partyFollowTraces() []Case {
 		tr.do(hold("p1"), out{})
 		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 626_000))})
 		tr.do(advance(9000), out{Send: objs(tr.status(2, "loading", m500))})
-		tr.do(finish("p1"), out{
-			Command: objs(cmd("p1", "play")),
-			Send:    objs(tr.status(2, "ready", m500)),
-			State:   state("player", "ready"),
-		})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "play")), State: state("player", "loading")})
 		tr.do(advance(4999), out{})
 		tr.do(hold("p1"), out{})
-		tr.do(advance(1), out{
-			Command: objs(cmd("p1", "pause")),
-			Send:    objs(tr.status(2, "loading", m500)),
-			State:   state("player", "loading"),
-		})
+		tr.do(advance(1), out{Command: objs(cmd("p1", "pause")), State: state("player", "loading")})
 		tr.do(hold("p1"), out{})
 		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 643_750))})
-		tr.do(advance(9000), out{})
+		tr.do(advance(9000), out{Send: objs(tr.status(2, "loading", m500))})
 		tr.do(finish("p1"), out{})
 		tr.do(advance(2249), out{})
 		tr.do(advance(1), out{

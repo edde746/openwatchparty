@@ -824,9 +824,10 @@ The step of §11.2 still issues `play`. The app asks the user to start the playe
 7. When held (§11.2) and `|position − holdAt| > max(500, seek accuracy)`, it is `loading`.
 8. When blocked, it is `loading`.
 9. When buffering, it is `buffering` if the room is running as §8 defines it and not held, and `loading` otherwise.
-10. Otherwise it is `ready`.
+10. When the room is running and not held, relay time is known, and the step of §11.2 would find the player far: `|drift|` past the seek threshold, and not with the target and the player both within the end margin. Then it is `loading`.
+11. Otherwise it is `ready`.
 
-Here `ready` means what `SPEC.md` §7.5 and §16.4 define: able to play at once, and close enough that following needs no seek. An app that takes part without playing calls `detachPlayer()` after each join.
+Here `ready` means what `SPEC.md` §7.5 and §16.4 define: able to play at once, and close enough that following needs no seek. Rule 10 applies whether or not the step has queued the seek yet: while a command runs ahead of it, or while the seek waits for the cooldown, the player still needs one. An app that takes part without playing calls `detachPlayer()` after each join.
 
 ### 10.3 When to send
 

@@ -1174,7 +1174,7 @@ public class WatchParty<T> internal constructor(
 
     /** The player state of SDK.md §10.2. */
     private fun computePlayerState(): PlayerState {
-        if (media == null) return PlayerState.IDLE
+        val media = media ?: return PlayerState.IDLE
         if (match?.state == MatchState.UNAVAILABLE) return PlayerState.IDLE
         if (away) return PlayerState.IDLE
         val player = adapter
@@ -1198,7 +1198,18 @@ public class WatchParty<T> internal constructor(
             val running = now != null && roomRunning(room.phase, room.atMs, now)
             return if (running && !held) PlayerState.BUFFERING else PlayerState.LOADING
         }
-        return PlayerState.READY
+        // Following the running room needs a seek first, whether or not the step has queued it yet.
+        val far = !held && now != null && farFromRoom(
+            room = room,
+            durationMs = media.durationMs,
+            nowMs = now,
+            offsetMs = offsetMs,
+            playerPositionMs = player.positionMs,
+            playerDurationMs = player.durationMs,
+            canSetRate = player.canSetRate,
+            seekAccuracyMs = player.accuracyMs(),
+        )
+        return if (far) PlayerState.LOADING else PlayerState.READY
     }
 
     private fun updatePlayer() {

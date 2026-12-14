@@ -74,6 +74,28 @@ export function seekThreshold(ms: number, seekAccuracyMs: number): number {
 }
 
 /**
+ * Whether a player that follows the running room is too far from it to follow without a seek: past the step's seek
+ * threshold, and not with the room within its file's end margin (SDK.md §10.2 rule 10, §11.2).
+ */
+export function farFromRoom(
+  room: Timeline,
+  durationMs: number,
+  serverNowMs: number,
+  offsetMs: number,
+  player: Pick<StepPlayer, "positionMs" | "durationMs" | "canSetRate" | "seekAccuracyMs">,
+): boolean {
+  const end = endLimit(player.durationMs);
+  const target = Math.max(0, roomPosition(room, durationMs, serverNowMs) + offsetMs);
+  if (end !== null && target >= end && player.positionMs >= end) return false;
+  return Math.abs(player.positionMs - target) > catchUpThreshold(player);
+}
+
+// The drift past which a running player is caught up with a seek rather than nudged or left alone.
+function catchUpThreshold(player: Pick<StepPlayer, "canSetRate" | "seekAccuracyMs">): number {
+  return seekThreshold(player.canSetRate ? SEEK_MS : SEEK_ONLY_MS, player.seekAccuracyMs);
+}
+
+/**
  * Where a held player waits, and when it may start: the step's hold rule (SDK.md §11.2). Null when the player isn't
  * held (it follows the running room).
  */
@@ -157,18 +179,11 @@ export function reconcile(input: StepInput): StepResult {
     return out;
   }
   const size = Math.abs(drift);
-  let far = false;
+  const far = size > catchUpThreshold(player);
   if (player.canSetRate) {
-    if (size > seekThreshold(SEEK_MS, accuracy)) {
-      nudging = false;
-      far = true;
-    } else if (nudging) {
-      nudging = size >= NUDGE_EXIT_MS;
-    } else if (size > DEADBAND_MS) {
-      nudging = true;
-    }
-  } else if (size > seekThreshold(SEEK_ONLY_MS, accuracy)) {
-    far = true;
+    if (far) nudging = false;
+    else if (nudging) nudging = size >= NUDGE_EXIT_MS;
+    else if (size > DEADBAND_MS) nudging = true;
   }
   if (far && cooled) {
     // A catch-up: seek to where the room will be once the seek has landed, as long as the last seek took, and wait

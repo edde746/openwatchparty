@@ -13,7 +13,7 @@ import {
   type Action,
   type Joined,
 } from "./messages.ts";
-import { holdPoint, reconcile, seekThreshold } from "./reconcile.ts";
+import { farFromRoom, holdPoint, reconcile, seekThreshold } from "./reconcile.ts";
 import type { Relays } from "./relays.ts";
 import { CONNECT_TIMEOUT_MS, later, type Connect, type Env, type TimerHandle } from "./runtime.ts";
 import { checkClient, checkText } from "./text.ts";
@@ -1482,6 +1482,14 @@ export class WatchParty<T = unknown> {
     if (hold !== null && Math.abs(Math.floor(adapter.positionMs) - hold.holdAtMs) > heldLimit) return "loading";
     if (this.#blocked) return "loading";
     if (adapter.buffering) return hold === null && now !== null && isRunning(room, now) ? "buffering" : "loading";
+    // Following the running room needs a seek first, whether or not the step has queued it yet.
+    const player = {
+      positionMs: Math.floor(adapter.positionMs),
+      durationMs: adapter.durationMs ?? null,
+      canSetRate: typeof adapter.setRate === "function",
+      seekAccuracyMs: seekAccuracyOf(adapter),
+    };
+    if (hold === null && now !== null && farFromRoom(room, media.durationMs, now, this.#offsetMs, player)) return "loading";
     return "ready";
   }
 
