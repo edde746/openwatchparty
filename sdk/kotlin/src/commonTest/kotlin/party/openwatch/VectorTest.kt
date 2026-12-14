@@ -112,7 +112,7 @@ class VectorTest {
                 playerDurationMs = player["durationMs"].longOrNull(),
                 canSetRate = player["canSetRate"].bool(),
                 seekAccuracyMs = player["seekAccuracyMs"]?.long() ?: 0,
-                appliedRate = player["rate"].num(),
+                appliedRate = player["rate"].takeUnless { it is kotlinx.serialization.json.JsonNull }?.num(),
                 nudging = case.input["nudging"].bool(),
                 sinceSeekMs = case.input["sinceSeekMs"].longOrNull(),
                 seekTookMs = case.input["seekTookMs"].longOrNull(),

@@ -127,16 +127,17 @@ func (c *Clock) Best() (clockSample, bool) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Reconciliation
 
-// Player is what the reconciliation step reads from the local player. SeekAccuracyMs is how far from the requested
-// position a seek may land (an int ≥ 0; 0 when absent).
+// Player is what the reconciliation step reads from the local player. Rate is the applied rate, the last one set
+// successfully on this binding, or nil when it is unknown. SeekAccuracyMs is how far from the requested position a
+// seek may land (an int ≥ 0; 0 when absent).
 type Player struct {
-	PositionMs     int64   `json:"positionMs"`
-	Paused         bool    `json:"paused"`
-	Buffering      bool    `json:"buffering"`
-	DurationMs     *int64  `json:"durationMs"`
-	CanSetRate     bool    `json:"canSetRate"`
-	Rate           float64 `json:"rate"`
-	SeekAccuracyMs int64   `json:"seekAccuracyMs,omitempty"`
+	PositionMs     int64    `json:"positionMs"`
+	Paused         bool     `json:"paused"`
+	Buffering      bool     `json:"buffering"`
+	DurationMs     *int64   `json:"durationMs"`
+	CanSetRate     bool     `json:"canSetRate"`
+	Rate           *float64 `json:"rate"`
+	SeekAccuracyMs int64    `json:"seekAccuracyMs,omitempty"`
 }
 
 // ReconcileIn is one step's input. SeekTookMs and PlayTookMs are how long the last SDK seek and play on the player
@@ -210,7 +211,8 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 		return x
 	}
 	setRate := func(rate float64) {
-		if p.CanSetRate && math.Abs(float64(p.Rate-rate)) > rateEpsilon {
+		// An unknown applied rate is always set.
+		if p.CanSetRate && (p.Rate == nil || math.Abs(float64(*p.Rate-rate)) > rateEpsilon) {
 			out.Actions = append(out.Actions, Action{Do: "setRate", Rate: new(round6(rate))})
 		}
 	}

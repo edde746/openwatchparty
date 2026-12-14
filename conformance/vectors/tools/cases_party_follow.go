@@ -660,6 +660,34 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §10.2, §11.2: the nudge's setRate throws, so the applied rate is unknown, not 0.96: p1 still plays at 1,
+	// and the tick at 500, still 600 ms ahead, sets 0.96 again.
+	{
+		tr := newTrace("a setRate that throws leaves the applied rate unknown, and the next step sets it again", setup())
+		tr.guestFollowing("host", false)
+		tr.do(hold("p1"), out{})
+		followNudge(tr)
+		tr.do(o("finish", "p1", "throws", true), out{})
+		tr.do(advance(250), out{Command: objs(cmd("p1", "setRate", "rate", 0.96))})
+		add(tr)
+	}
+
+	// SDK.md §10.2, §11.2: bound while it can't set rates, p1 gets no setRate and its rate is unknown. Once it can,
+	// the next step sets the paused room's rate 1.5.
+	{
+		tr := newTrace("an adapter bound without rate control gets the room's rate once it can set rates", setup())
+		room := playingRoom("host")
+		room.Phase, room.Rate = "paused", 1.5
+		tr.guestJoined(trCode, room, heat())
+		tr.do(player("p1", "positionMs", 600_000, "paused", true, "durationMs", heatMs+500), out{})
+		tr.do(call("attachPlayer", "player", "p1", "ref", "heat-a"), out{})
+		tr.do(answer(candidate("heat-a", "durationMs", heatMs+500)), out{State: state("match", m500, "player", "ready")})
+		tr.do(advance(250), out{Send: objs(tr.status(2, "ready", m500))})
+		tr.do(player("p1", "canSetRate", true), out{})
+		tr.do(call("playerChanged"), out{Command: objs(cmd("p1", "setRate", "rate", 1.5))})
+		add(tr)
+	}
+
 	// SDK.md §11.2, §10.2 rule 7: seekAccuracyMs raises the seek thresholds: a 3000 ms drift with accuracy 5000 is
 	// nudged, not seeked; held 3000 ms from the hold point the player is ready and isn't seeked. With accuracy 0 the
 	// same distance makes it loading, and the hold's seek brings it to the hold point.

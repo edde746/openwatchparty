@@ -138,7 +138,9 @@ final class WatchParty<T> {
 
   /// The player refused to start (SDK.md §10.2).
   var _blocked = false;
-  var _appliedRate = 1.0;
+
+  /// The rate last set successfully on the bound adapter, or null when unknown (SDK.md §10.2).
+  double? _appliedRate;
   var _nudging = false;
   int? _lastSeekAt;
 
@@ -1001,14 +1003,25 @@ final class WatchParty<T> {
     _binding++;
     _nudging = false;
     _endCatchUp();
-    _appliedRate = 1.0;
+    _appliedRate = null;
     final room = _room;
-    if (room != null && lane.adapter.canSetRate) {
-      final rate = room.rate;
-      _appliedRate = rate;
-      _command(lane, (p) => p.setRate(rate));
-    }
+    if (room != null && lane.adapter.canSetRate) _applyRate(lane, room.rate);
     _step();
+  }
+
+  /// Queues a setRate on [lane]'s bound adapter. While its binding holds, the rate becomes the applied rate when the
+  /// call returns, and the applied rate is unknown when it throws (SDK.md §10.2).
+  void _applyRate(_Lane lane, double rate) {
+    final binding = _binding;
+    _command(lane, (p) async {
+      try {
+        await p.setRate(rate);
+      } on Object {
+        if (binding == _binding) _appliedRate = null;
+        rethrow;
+      }
+      if (binding == _binding) _appliedRate = rate;
+    });
   }
 
   void _unbind() {
@@ -1148,6 +1161,8 @@ final class WatchParty<T> {
     final adapter = lane.adapter;
     final binding = _binding;
     final lastSeekAt = _lastSeekAt;
+    // Without rate control the player's rate is unknown, so the step sets it once the adapter can (SDK.md §10.2).
+    if (!adapter.canSetRate) _appliedRate = null;
     final result = reconcileStep(
       phase: room.phase,
       positionMs: room.positionMs,
@@ -1192,8 +1207,7 @@ final class WatchParty<T> {
         case PlayAction():
           _command(lane, (p) => _play(p, binding));
         case SetRateAction(:final rate):
-          _appliedRate = rate;
-          _command(lane, (p) => p.setRate(rate));
+          _applyRate(lane, rate);
         case SeekAction(:final positionMs):
           _seekCommand(lane, positionMs);
       }
@@ -1393,10 +1407,7 @@ final class WatchParty<T> {
       throw const PartyException(ErrorCode.invalidMessage, 'rate must be between 0.5 and 2.0');
     }
     final lane = _attached?.lane;
-    if (_bound && lane != null && lane.adapter.canSetRate) {
-      _appliedRate = rate;
-      _command(lane, (p) => p.setRate(rate));
-    }
+    if (_bound && lane != null && lane.adapter.canSetRate) _applyRate(lane, rate);
     _send({'type': 'rate', 'rate': rate});
     _hold('rate', (room) => room.rate == rate);
   }

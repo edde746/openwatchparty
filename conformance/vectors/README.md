@@ -144,8 +144,9 @@ The expectation is `pongs[]`. Each pong has a `result`, plus the best `offsetMs`
 
 ### `reconcile.json` (SDK.md §11)
 
-The input holds `room`, `durationMs`, `serverNowMs`, `offsetMs`, `player{positionMs,paused,buffering,durationMs|null,canSetRate,rate,seekAccuracyMs?}`, `nudging`, `sinceSeekMs`, `seekTookMs`, `playTookMs`, `catchingUp` and `catchUps`.
+The input holds `room`, `durationMs`, `serverNowMs`, `offsetMs`, `player{positionMs,paused,buffering,durationMs|null,canSetRate,rate|null,seekAccuracyMs?}`, `nudging`, `sinceSeekMs`, `seekTookMs`, `playTookMs`, `catchingUp` and `catchUps`.
 
+- `rate` is the applied rate of SDK.md §10.2, the last one set successfully, or null when it is unknown.
 - `seekAccuracyMs` is an int ≥ 0. When it is absent, it counts as 0.
 - A null `sinceSeekMs` means the adapter has cooled down.
 - `seekTookMs` is the seek duration of SDK.md §11.1, or null when no seek has set one.

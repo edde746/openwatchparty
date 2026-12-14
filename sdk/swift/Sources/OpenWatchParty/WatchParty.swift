@@ -177,7 +177,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var binding = 0
     /// The bound adapter refused to start: a `play` the SDK issued threw and it read paused (SDK.md §10.2).
     private var blocked = false
-    private var appliedRate = 1.0
+    /// The rate last set successfully on the bound adapter, or nil when unknown (SDK.md §10.2).
+    private var appliedRate: Double?
     private var nudging = false
     private var lastSeekAtMs: Int64?
     /// How long the last SDK seek on this adapter took (SDK.md §11.1).
@@ -945,10 +946,24 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         binding += 1
         nudging = false
         endCatchUp()
-        let rate = room?.rate ?? 1
-        appliedRate = rate
-        if player.canSetRate { command(player) { try await $0.setRate(rate) } }
+        appliedRate = nil
+        if player.canSetRate { applyRate(player, room?.rate ?? 1) }
         step()
+    }
+
+    /// Queues a setRate on the bound `player`. While its binding holds, the rate becomes the applied rate when the call
+    /// returns, and the applied rate is unknown when it throws (SDK.md §10.2).
+    private func applyRate(_ player: any PlayerAdapter, _ rate: Double) {
+        let issued = binding
+        command(player) { [self] in
+            do {
+                try await $0.setRate(rate)
+            } catch {
+                if issued == binding { appliedRate = nil }
+                throw error
+            }
+            if issued == binding { appliedRate = rate }
+        }
     }
 
     /// Unbinding never touches the adapter's queued commands; it ends blocked (SDK.md §10.2).
@@ -1075,6 +1090,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             stepWanted = true
             return
         }
+        // Without rate control the player's rate is unknown, so the step sets it once the adapter can (SDK.md §10.2).
+        if !player.canSetRate { appliedRate = nil }
         let out = reconcile(StepInput(
             phase: room.phase,
             positionMs: room.positionMs,
@@ -1107,8 +1124,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             case .pause:
                 command(player) { try await $0.pause() }
             case .setRate(let rate):
-                appliedRate = rate
-                command(player) { try await $0.setRate(rate) }
+                applyRate(player, rate)
             case .seek(let positionMs):
                 seekCommand(player, positionMs)
             case .play:
@@ -1290,10 +1306,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     public func setRate(_ rate: Double) throws {
         try requireController()
         guard rate >= Owp.minRate && rate <= Owp.maxRate else { throw PartyError(.invalidMessage, "rate is outside 0.5–2.0") }
-        if bound, let player = adapter, player.canSetRate {
-            appliedRate = rate
-            command(player) { try await $0.setRate(rate) }
-        }
+        if bound, let player = adapter, player.canSetRate { applyRate(player, rate) }
         hold("rate") { $0.rate == rate }
         send(Out.rate(rate))
     }

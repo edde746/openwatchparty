@@ -39,8 +39,8 @@ final class PlayerReading {
   final int? durationMs;
   final bool canSetRate;
 
-  /// The rate the SDK last set on the adapter.
-  final double appliedRate;
+  /// The applied rate: the last one the SDK set on the adapter successfully, or null when it is unknown (SDK.md §10.2).
+  final double? appliedRate;
 
   /// How far from the requested position a seek may land (SDK.md §11.2): every seek threshold is at least this, so a
   /// negative value counts as 0.
@@ -157,7 +157,9 @@ StepResult reconcileStep({
   int clamp(int x) => _clamp(x, end);
 
   void setRate(double want) {
-    if (player.canSetRate && (player.appliedRate - want).abs() > rateTolerance) {
+    // An unknown applied rate is always set.
+    final applied = player.appliedRate;
+    if (player.canSetRate && (applied == null || (applied - want).abs() > rateTolerance)) {
       actions.add(SetRateAction(_round6(want)));
     }
   }

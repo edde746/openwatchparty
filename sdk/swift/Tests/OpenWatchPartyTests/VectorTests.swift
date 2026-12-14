@@ -87,7 +87,7 @@ import Testing
                 playerDurationMs: player["durationMs"]?.int,
                 canSetRate: try bool(player["canSetRate"]),
                 seekAccuracyMs: player["seekAccuracyMs"]?.int ?? 0,
-                appliedRate: try #require(player["rate"]?.number),
+                appliedRate: player["rate"]?.number,
                 nudging: try bool(c.input["nudging"]),
                 sinceSeekMs: c.input["sinceSeekMs"]?.int,
                 seekTookMs: c.input["seekTookMs"]?.int,

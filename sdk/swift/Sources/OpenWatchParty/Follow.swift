@@ -43,8 +43,8 @@ struct StepInput {
     var canSetRate: Bool
     /// The adapter's seek accuracy, already at least 0.
     var seekAccuracyMs: Int64
-    /// The rate the SDK last set on the adapter.
-    var appliedRate: Double
+    /// The applied rate: the last one the SDK set on the adapter successfully, or nil when unknown (SDK.md §10.2).
+    var appliedRate: Double?
     var nudging: Bool
     /// Nil when the SDK never seeked on this adapter.
     var sinceSeekMs: Int64?
@@ -91,7 +91,10 @@ func reconcile(_ input: StepInput) -> StepOutput {
         return end.map { min(low, $0) } ?? low
     }
     func setRate(_ rate: Double) {
-        if input.canSetRate && abs(input.appliedRate - rate) > Owp.rateEpsilon { actions.append(.setRate(round6(rate))) }
+        // An unknown applied rate is always set.
+        if input.canSetRate, input.appliedRate.map({ abs($0 - rate) > Owp.rateEpsilon }) ?? true {
+            actions.append(.setRate(round6(rate)))
+        }
     }
 
     let anchor = input.positionMs + input.offsetMs

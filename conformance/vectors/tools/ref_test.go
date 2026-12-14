@@ -65,7 +65,7 @@ func TestClockBoundaries(t *testing.T) {
 func TestReconcileBands(t *testing.T) {
 	base := ReconcileIn{
 		Room: Room{"playing", 0, 0, 1}, DurationMs: 1e7, ServerNowMs: 100000,
-		Player: Player{PositionMs: 100000, CanSetRate: true, Rate: 1},
+		Player: Player{PositionMs: 100000, CanSetRate: true, Rate: new(1.0)},
 	}
 	do := func(drift int64, nudging, canSetRate bool) ReconcileOut {
 		in := base
@@ -73,7 +73,7 @@ func TestReconcileBands(t *testing.T) {
 		in.Nudging = nudging
 		in.Player.CanSetRate = canSetRate
 		if nudging {
-			in.Player.Rate = 0.96
+			in.Player.Rate = new(0.96)
 		}
 		return Reconcile(in)
 	}
@@ -125,7 +125,7 @@ func TestReconcileCatchUp(t *testing.T) {
 	in := func(drift int64, took *int64) ReconcileIn {
 		return ReconcileIn{
 			Room: Room{"playing", 0, 0, 1}, DurationMs: 1e7, ServerNowMs: 100000, SeekTookMs: took,
-			Player: Player{PositionMs: 100000 + drift, CanSetRate: false, Rate: 1},
+			Player: Player{PositionMs: 100000 + drift, CanSetRate: false, Rate: new(1.0)},
 		}
 	}
 	seekTo := func(o ReconcileOut) int64 {
@@ -203,7 +203,7 @@ func TestReconcileSeekAccuracy(t *testing.T) {
 	in := func(drift, accuracy int64, canSetRate bool) ReconcileIn {
 		return ReconcileIn{
 			Room: Room{"playing", 0, 0, 1}, DurationMs: 1e7, ServerNowMs: 100000,
-			Player: Player{PositionMs: 100000 + drift, CanSetRate: canSetRate, Rate: 1, SeekAccuracyMs: accuracy},
+			Player: Player{PositionMs: 100000 + drift, CanSetRate: canSetRate, Rate: new(1.0), SeekAccuracyMs: accuracy},
 		}
 	}
 	seeks := func(o ReconcileOut) bool {

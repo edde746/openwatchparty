@@ -171,7 +171,7 @@ void main() {
         buffering: player.boolean('buffering'),
         durationMs: player.nullableInteger('durationMs'),
         canSetRate: player.boolean('canSetRate'),
-        appliedRate: player.number('rate'),
+        appliedRate: player.map['rate'] == null ? null : player.number('rate'),
         seekAccuracyMs: player.optInteger('seekAccuracyMs') ?? 0,
       ),
       nudging: input.boolean('nudging'),

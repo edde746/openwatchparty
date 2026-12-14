@@ -791,7 +791,9 @@ Bound is a condition, re-evaluated whenever one of its inputs changes. The adapt
 
 Every new epoch unbinds first, then re-evaluates, as §9.1 says.
 
-When the condition turns true, the adapter binds. Nudging is off, and the applied rate becomes the room rate. When the adapter can set rates, one `setRate` of that rate is queued. Afterwards the SDK tracks the rate it last set.
+When the condition turns true, the adapter binds. Nudging is off, and the applied rate is unknown. When the adapter can set rates, one `setRate` of the room rate is queued.
+
+The applied rate is the rate the player is known to play at. Each `setRate` the SDK issues on the bound adapter, from binding, a step or `setRate()`, sets it to that rate when the call returns and makes it unknown when the call throws, as long as the binding it was issued under holds. While the adapter can't set rates, the applied rate is unknown, so the first step after the adapter gains rate control sets the rate.
 
 When the condition turns false, the adapter unbinds. The play timer of §11.2 stops, and queued commands stay.
 
@@ -975,11 +977,11 @@ if far and cooled:                                    # a catch-up
 
 if not far and the adapter isn't paused: catchUps = 0
 want = nudging ? rate × (drift > 0 ? 0.96 : 1.04) : rate
-setRate(want)                if it can set rates and |applied − want| > 0.001
+setRate(want)                if it can set rates and the applied rate is unknown or |applied − want| > 0.001
 play                         if the adapter is paused
 ```
 
-Here `P(t)` is the room position of §8 at relay time `t`, `durationMs` is the media's, and `rate` is the room's. Each product and quotient is its own double, as §2 requires. A `setRate` action's rate is rounded to 6 decimals, and the applied rate becomes that rounded value.
+Here `P(t)` is the room position of §8 at relay time `t`, `durationMs` is the media's, and `rate` is the room's. Each product and quotient is its own double, as §2 requires. A `setRate` action's rate is rounded to 6 decimals, and the applied rate becomes that rounded value once the call returns (§10.2).
 
 Actions run in the order pause, setRate, seek, play, each queued as §11.1 says. Issuing a seek records its time, for `cooled`. From then until it finishes, the seek counts as in flight for §10.2. Step seeks never go past the end margin.
 

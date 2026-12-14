@@ -177,7 +177,8 @@ export class WatchParty<T = unknown> {
   #binding = 0;
   /** The bound player refused to start (SDK.md §10.2). */
   #blocked = false;
-  #appliedRate = 1;
+  /** The rate last set successfully on the bound adapter, or null when unknown (SDK.md §10.2). */
+  #appliedRate: number | null = null;
   #nudging = false;
   #lastSeekAt: number | null = null;
   /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
@@ -591,10 +592,7 @@ export class WatchParty<T = unknown> {
     this.#needControl();
     if (!(rate >= 0.5 && rate <= 2)) throw new PartyError("invalid_message", "rate must be between 0.5 and 2.0");
     const adapter = this.#adapter;
-    if (adapter !== null && this.#bound && typeof adapter.setRate === "function") {
-      this.#appliedRate = rate;
-      this.#enqueue(adapter, (a) => a.setRate?.(rate));
-    }
+    if (adapter !== null && this.#bound && typeof adapter.setRate === "function") this.#applyRate(adapter, rate);
     this.#link!.send({ type: "rate", rate });
     this.#holdFor("rate", (room) => room.rate === rate);
   }
@@ -1273,9 +1271,26 @@ export class WatchParty<T = unknown> {
     this.#binding++;
     this.#nudging = false;
     this.#endCatchUp();
+    this.#appliedRate = null;
     const rate = this.#room?.rate ?? 1;
-    this.#appliedRate = rate;
-    if (typeof adapter.setRate === "function") this.#enqueue(adapter, (a) => a.setRate?.(rate));
+    if (typeof adapter.setRate === "function") this.#applyRate(adapter, rate);
+  }
+
+  /**
+   * Queues a setRate on the bound adapter. While its binding holds, the rate becomes the applied rate when the call
+   * returns, and the applied rate is unknown when it throws (SDK.md §10.2).
+   */
+  #applyRate(adapter: PlayerAdapter, rate: number): void {
+    const binding = this.#binding;
+    this.#enqueue(adapter, async (a) => {
+      try {
+        await a.setRate?.(rate);
+      } catch (e) {
+        if (binding === this.#binding) this.#appliedRate = null;
+        throw e;
+      }
+      if (binding === this.#binding) this.#appliedRate = rate;
+    });
   }
 
   #unbind(): void {
@@ -1415,6 +1430,9 @@ export class WatchParty<T = unknown> {
     }
     if (this.#hold !== null) return;
     const local = this.#env.nowMs();
+    const canSetRate = typeof adapter.setRate === "function";
+    // Without rate control the player's rate is unknown, so the step sets it once the adapter can (SDK.md §10.2).
+    if (!canSetRate) this.#appliedRate = null;
     const out = reconcile({
       room,
       durationMs: media.durationMs,
@@ -1425,7 +1443,7 @@ export class WatchParty<T = unknown> {
         paused: adapter.paused,
         buffering: adapter.buffering,
         durationMs: adapter.durationMs ?? null,
-        canSetRate: typeof adapter.setRate === "function",
+        canSetRate,
         rate: this.#appliedRate,
         seekAccuracyMs: seekAccuracyOf(adapter),
       },
@@ -1445,8 +1463,7 @@ export class WatchParty<T = unknown> {
           this.#enqueue(adapter, (a) => a.pause());
           break;
         case "setRate":
-          this.#appliedRate = action.rate;
-          this.#enqueue(adapter, (a) => a.setRate?.(action.rate));
+          this.#applyRate(adapter, action.rate);
           break;
         case "seek":
           this.#seek(adapter, action.positionMs);

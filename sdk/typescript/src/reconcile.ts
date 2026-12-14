@@ -1,8 +1,8 @@
 import { roomPosition, type Timeline } from "./timeline.ts";
 
 /**
- * What a reconciliation step reads from the player. `rate` is the rate the SDK last set on it; `seekAccuracyMs` is the
- * adapter's read, already an integer ≥ 0.
+ * What a reconciliation step reads from the player. `rate` is the applied rate, the last one the SDK set on it
+ * successfully, or null when it is unknown; `seekAccuracyMs` is the adapter's read, already an integer ≥ 0.
  */
 export interface StepPlayer {
   positionMs: number;
@@ -10,7 +10,7 @@ export interface StepPlayer {
   buffering: boolean;
   durationMs: number | null;
   canSetRate: boolean;
-  rate: number;
+  rate: number | null;
   seekAccuracyMs: number;
 }
 
@@ -131,8 +131,9 @@ export function reconcile(input: StepInput): StepResult {
   // The catch-up lands where the room will be once the seek has landed and the player has started, plus a margin.
   const lead = took + play + Math.min(SEEK_MARGIN_MAX_MS, Math.max(SEEK_MARGIN_MS, Math.floor((took + play) / 4)));
   const cooled = input.sinceSeekMs === null || input.sinceSeekMs >= cooldown(input.catchUps, took);
+  // An unknown applied rate is always set.
   const setRate = (want: number) => {
-    if (player.canSetRate && Math.abs(player.rate - want) > RATE_EPSILON) {
+    if (player.canSetRate && (player.rate === null || Math.abs(player.rate - want) > RATE_EPSILON)) {
       out.actions.push({ do: "setRate", rate: Math.round(want * 1e6) / 1e6 });
     }
   };

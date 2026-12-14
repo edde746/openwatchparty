@@ -156,7 +156,9 @@ public class WatchParty<T> internal constructor(
     private var binding = 0
     /** The bound adapter refused to start: a `play` the SDK issued threw and it read paused (SDK.md §10.2). */
     private var blocked = false
-    private var appliedRate = 1.0
+
+    /** The rate last set successfully on the bound adapter, or null when unknown (SDK.md §10.2). */
+    private var appliedRate: Double? = null
     private var nudging = false
     private var lastSeekAtMs: Long? = null
     /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
@@ -944,10 +946,26 @@ public class WatchParty<T> internal constructor(
         binding++
         nudging = false
         endCatchUp()
-        val rate = room?.rate ?: 1.0
-        appliedRate = rate
-        if (player.canSetRate) command(player) { setRate(rate) }
+        appliedRate = null
+        if (player.canSetRate) applyRate(player, room?.rate ?: 1.0)
         step()
+    }
+
+    /**
+     * Queues a setRate on the bound [player]. While its binding holds, the rate becomes the applied rate when the call
+     * returns, and the applied rate is unknown when it throws (SDK.md §10.2).
+     */
+    private fun applyRate(player: PlayerAdapter, rate: Double) {
+        val issued = binding
+        command(player) {
+            try {
+                setRate(rate)
+            } catch (e: Throwable) {
+                if (issued == binding) appliedRate = null
+                throw e
+            }
+            if (issued == binding) appliedRate = rate
+        }
     }
 
     /** Unbinding never touches the adapter's queued commands; it ends blocked (SDK.md §10.2). */
@@ -1103,6 +1121,8 @@ public class WatchParty<T> internal constructor(
             stepWanted = true
             return
         }
+        // Without rate control the player's rate is unknown, so the step sets it once the adapter can (SDK.md §10.2).
+        if (!player.canSetRate) appliedRate = null
         val out = reconcile(
             StepInput(
                 phase = room.phase,
@@ -1135,10 +1155,7 @@ public class WatchParty<T> internal constructor(
         for (action in out.actions) {
             when (action) {
                 StepAction.Pause -> command(player) { pause() }
-                is StepAction.SetRate -> {
-                    appliedRate = action.rate
-                    command(player) { setRate(action.rate) }
-                }
+                is StepAction.SetRate -> applyRate(player, action.rate)
                 is StepAction.Seek -> seekCommand(player, action.positionMs)
                 StepAction.Play -> {
                     val issued = binding
@@ -1328,10 +1345,7 @@ public class WatchParty<T> internal constructor(
     public fun setRate(rate: Double) {
         requireController()
         if (!(rate >= Owp.MIN_RATE && rate <= Owp.MAX_RATE)) throw PartyException(PartyException.INVALID_MESSAGE, "rate is outside 0.5–2.0")
-        adapter?.takeIf { bound && it.canSetRate }?.let { player ->
-            appliedRate = rate
-            command(player) { setRate(rate) }
-        }
+        adapter?.takeIf { bound && it.canSetRate }?.let { applyRate(it, rate) }
         hold("rate") { it.rate == rate }
         send(Out.rate(rate))
     }

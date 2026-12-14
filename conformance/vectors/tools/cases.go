@@ -186,7 +186,7 @@ func reconcileTable() Table {
 			Room:        Room{"playing", 60000, at, 1},
 			DurationMs:  dur,
 			ServerNowMs: at + 10000,
-			Player:      Player{PositionMs: 70000, DurationMs: new(int64(dur)), CanSetRate: true, Rate: 1},
+			Player:      Player{PositionMs: 70000, DurationMs: new(int64(dur)), CanSetRate: true, Rate: new(1.0)},
 		}
 	}
 	add := func(name string, change func(*ReconcileIn)) {
@@ -230,7 +230,7 @@ func reconcileTable() Table {
 		in.OffsetMs = -5000
 		in.Player.PositionMs = 0
 	})
-	add("paused: ends a nudge", func(in *ReconcileIn) { paused(in); in.Nudging = true; in.Player.Rate = 0.96 })
+	add("paused: ends a nudge", func(in *ReconcileIn) { paused(in); in.Nudging = true; in.Player.Rate = new(0.96) })
 	add("paused: applies the room rate", func(in *ReconcileIn) { paused(in); in.Room.Rate = 1.25 })
 	add("paused: seek-only player ignores the room rate", func(in *ReconcileIn) {
 		paused(in)
@@ -294,7 +294,7 @@ func reconcileTable() Table {
 	add("negative offset at rate 1.5 rounds the wait up", func(in *ReconcileIn) {
 		in.Room.PositionMs = 0
 		in.Room.Rate = 1.5
-		in.Player.Rate = 1.5
+		in.Player.Rate = new(1.5)
 		in.OffsetMs = -1000
 		in.ServerNowMs = at
 		in.Player.PositionMs = 0
@@ -325,27 +325,27 @@ func reconcileTable() Table {
 	add("playing: 351 ms behind speeds up", func(in *ReconcileIn) { in.Player.PositionMs = 69649 })
 	add("nudging: 150 ms ahead keeps nudging", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 0.96
+		in.Player.Rate = new(0.96)
 		in.Player.PositionMs = 70150
 	})
 	add("nudging: 149 ms ahead ends the nudge", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 0.96
+		in.Player.Rate = new(0.96)
 		in.Player.PositionMs = 70149
 	})
 	add("nudging: 149 ms behind ends the nudge", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 1.04
+		in.Player.Rate = new(1.04)
 		in.Player.PositionMs = 69851
 	})
 	add("nudging: overshoot flips the direction", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 0.96
+		in.Player.Rate = new(0.96)
 		in.Player.PositionMs = 69800
 	})
 	add("nudging: rate already applied", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 1.04
+		in.Player.Rate = new(1.04)
 		in.Player.PositionMs = 69000
 	})
 	add("playing: 2000 ms ahead nudges", func(in *ReconcileIn) { in.Player.PositionMs = 72000 })
@@ -354,7 +354,7 @@ func reconcileTable() Table {
 	add("playing: 2001 ms behind seeks", func(in *ReconcileIn) { in.Player.PositionMs = 67999 })
 	add("playing: seek ends a nudge", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 0.96
+		in.Player.Rate = new(0.96)
 		in.Player.PositionMs = 72500
 	})
 	add("playing: seek waits for the cooldown (1999 ms)", func(in *ReconcileIn) {
@@ -363,7 +363,7 @@ func reconcileTable() Table {
 	})
 	add("playing: cooldown still ends a nudge", func(in *ReconcileIn) {
 		in.Nudging = true
-		in.Player.Rate = 1.04
+		in.Player.Rate = new(1.04)
 		in.Player.PositionMs = 65000
 		in.SinceSeekMs = new(int64(500))
 	})
@@ -377,13 +377,13 @@ func reconcileTable() Table {
 	})
 	add("playing: nudge at room rate 1.25 (slow)", func(in *ReconcileIn) {
 		in.Room.Rate = 1.25
-		in.Player.Rate = 1.25
+		in.Player.Rate = new(1.25)
 		in.ServerNowMs = at + 8000
 		in.Player.PositionMs = 70400
 	})
 	add("playing: nudge at room rate 1.25 (fast)", func(in *ReconcileIn) {
 		in.Room.Rate = 1.25
-		in.Player.Rate = 1.25
+		in.Player.Rate = new(1.25)
 		in.ServerNowMs = at + 8000
 		in.Player.PositionMs = 69600
 	})
@@ -392,7 +392,18 @@ func reconcileTable() Table {
 		in.ServerNowMs = at + 6000
 		in.Player.PositionMs = 69000
 	})
-	add("playing: rate within 0.001 is left alone", func(in *ReconcileIn) { in.Player.Rate = 1.0009 })
+	add("playing: rate within 0.001 is left alone", func(in *ReconcileIn) { in.Player.Rate = new(1.0009) })
+	add("playing: an unknown applied rate is set", func(in *ReconcileIn) { in.Player.Rate = nil })
+	add("paused: an unknown applied rate is set", func(in *ReconcileIn) { paused(in); in.Room.Rate = 1.5; in.Player.Rate = nil })
+	add("nudging: an unknown applied rate is set to the nudge", func(in *ReconcileIn) {
+		in.Nudging = true
+		in.Player.Rate = nil
+		in.Player.PositionMs = 70400
+	})
+	add("seek-only: an unknown applied rate stays unset", func(in *ReconcileIn) {
+		in.Player.CanSetRate = false
+		in.Player.Rate = nil
+	})
 	add("playing: positive offset", func(in *ReconcileIn) { in.OffsetMs = 3000; in.Player.PositionMs = 73000 })
 	add("playing: negative offset", func(in *ReconcileIn) { in.OffsetMs = -3000; in.Player.PositionMs = 67000 })
 	add("playing: offset change seeks", func(in *ReconcileIn) { in.OffsetMs = -3000 })
@@ -400,7 +411,7 @@ func reconcileTable() Table {
 	add("buffering: a nudge stays", func(in *ReconcileIn) {
 		in.Player.Buffering = true
 		in.Nudging = true
-		in.Player.Rate = 1.04
+		in.Player.Rate = new(1.04)
 		in.Player.PositionMs = 69000
 	})
 
@@ -562,14 +573,14 @@ func reconcileTable() Table {
 	})
 	add("catch-up: the lead advances at room rate 2", func(in *ReconcileIn) {
 		in.Room.Rate = 2
-		in.Player.Rate = 2
+		in.Player.Rate = new(2.0)
 		in.ServerNowMs = at + 5000
 		in.Player.PositionMs = 66000
 		took(in, 2000)
 	})
 	add("catch-up: the lead advances at room rate 0.5", func(in *ReconcileIn) {
 		in.Room.Rate = 0.5
-		in.Player.Rate = 0.5
+		in.Player.Rate = new(0.5)
 		in.ServerNowMs = at + 20000
 		in.Player.PositionMs = 66000
 		took(in, 2000)
@@ -635,7 +646,7 @@ func reconcileTable() Table {
 	})
 	add("catch-up wait: at room rate 2 waits half as long", func(in *ReconcileIn) {
 		in.Room.Rate = 2
-		in.Player.Rate = 2
+		in.Player.Rate = new(2.0)
 		in.ServerNowMs = at + 5000
 		in.Player.Paused = true
 		in.Player.PositionMs = 71001
@@ -644,7 +655,7 @@ func reconcileTable() Table {
 	})
 	add("catch-up wait: at room rate 0.5 waits twice as long", func(in *ReconcileIn) {
 		in.Room.Rate = 0.5
-		in.Player.Rate = 0.5
+		in.Player.Rate = new(0.5)
 		in.ServerNowMs = at + 20000
 		in.Player.Paused = true
 		in.Player.PositionMs = 70500
@@ -652,7 +663,7 @@ func reconcileTable() Table {
 		in.CatchUps = 1
 	})
 	add("catch-up wait: applies the room rate", func(in *ReconcileIn) {
-		in.Player.Rate = 1.04
+		in.Player.Rate = new(1.04)
 		in.Player.Paused = true
 		in.Player.PositionMs = 70500
 		in.CatchingUp = true
@@ -796,7 +807,7 @@ func reconcileTable() Table {
 	})
 	add("slow start: at room rate 2 the wait counts the play in relay time", func(in *ReconcileIn) {
 		in.Room.Rate = 2
-		in.Player.Rate = 2
+		in.Player.Rate = new(2.0)
 		in.ServerNowMs = at + 5000
 		in.Player.Paused = true
 		in.Player.PositionMs = 77000

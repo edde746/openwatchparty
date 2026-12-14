@@ -49,8 +49,8 @@ internal class StepInput(
     val canSetRate: Boolean,
     /** The adapter's seek accuracy, already at least 0. */
     val seekAccuracyMs: Long,
-    /** The rate the SDK last set on the adapter. */
-    val appliedRate: Double,
+    /** The applied rate: the last one the SDK set on the adapter successfully, or null when unknown (SDK.md §10.2). */
+    val appliedRate: Double?,
     val nudging: Boolean,
     /** Null when the SDK never seeked on this adapter. */
     val sinceSeekMs: Long?,
@@ -97,7 +97,9 @@ internal fun reconcile(input: StepInput): StepOutput {
     val end = input.playerDurationMs?.takeIf { it > 0 }?.let { maxOf(0L, it - Owp.END_MARGIN_MS) }
     fun clamp(x: Long): Long = maxOf(0L, x).let { if (end != null) minOf(it, end) else it }
     fun setRate(rate: Double) {
-        if (input.canSetRate && abs(input.appliedRate - rate) > Owp.RATE_EPSILON) actions += StepAction.SetRate(round6(rate))
+        // An unknown applied rate is always set.
+        val applied = input.appliedRate
+        if (input.canSetRate && (applied == null || abs(applied - rate) > Owp.RATE_EPSILON)) actions += StepAction.SetRate(round6(rate))
     }
 
     val anchor = input.positionMs + input.offsetMs
