@@ -832,6 +832,49 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §12, §11.2: Ann seeks to 700000, then pauses there. The older seek's action arrives, released at once to
+	// play at local 1000: it is her own action, but not of the held pause, so the hold stays and nothing plays p1. Ben's
+	// rate is another participant's action and doesn't end it either. Her pause's action does: the step applies the
+	// room's rate to the paused p1.
+	{
+		tr := newTrace("only this party's own action of the held command ends the hold; an older one or another participant's doesn't", setup())
+		room := tr.guestFollowing("everyone", false)
+		tr.do(call("seek", "ms", 700_000), out{
+			Command: objs(cmd("p1", "seek", "positionMs", 700_000)),
+			Send:    objs(o("type", "seek", "positionMs", 700_000)),
+			State:   state("player", "loading"),
+		})
+		tr.do(call("pause"), out{Command: objs(cmd("p1", "pause")), Send: objs(o("type", "pause", "positionMs", 700_000))})
+		room = followAction(room, 8, "playing", 700_000, tr.relayNow()+750)
+		tr.do(recv(room.acted("seek", "ann").msg()), out{
+			Event: objs(evAction("seek", "ann", true, 8)),
+			State: state("room", 8, "player", "ready"),
+		})
+		tr.do(advance(750), out{})
+		room = followAction(room, 9, "playing", 700_000, tr.relayNow())
+		room.Rate = 1.25
+		tr.do(recv(room.acted("rate", "ben").msg()), out{Event: objs(evAction("rate", "ben", false, 9)), State: state("room", 9)})
+		room = followAction(room, 10, "paused", 700_000, tr.relayNow())
+		tr.do(recv(room.acted("pause", "ann").msg()), out{
+			Command: objs(cmd("p1", "setRate", "rate", 1.25)),
+			Event:   objs(evAction("pause", "ann", true, 10)),
+			State:   state("room", 10),
+		})
+		add(tr)
+	}
+
+	// SDK.md §12, §14: a drop doesn't end the hold: the paused p1 isn't played against the playing snapshot from
+	// before the drop.
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a drop doesn't end the command hold", s)
+		tr.guestFollowing("everyone", false)
+		tr.do(call("pause"), out{Command: objs(cmd("p1", "pause")), Send: objs(o("type", "pause", "positionMs", 610_250))})
+		tr.do(drop(1006), out{State: state("connection", "reconnecting")})
+		add(tr)
+	}
+
 	// SDK.md §12, §11.2: a new command replaces the hold: setRate 250 ms after pause sets the bound adapter's rate
 	// and holds until 2000 ms after itself, not after the pause; the step then catches up 2250 ms with the room's rate
 	// back from the applied 1.5.

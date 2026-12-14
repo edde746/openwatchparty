@@ -178,6 +178,9 @@ public class WatchParty<T> internal constructor(
     private var holdTimer: Job? = null
     private var holdRe: String? = null
 
+    /** Which accepted snapshot answers the held command (SDK.md §12). */
+    private var holdAnswers: ((Room) -> Boolean)? = null
+
     // -- Status -------------------------------------------------------------------------------------------------------
 
     private var lastStatus: StatusFields? = null
@@ -595,7 +598,8 @@ public class WatchParty<T> internal constructor(
                     room = next,
                 ),
             )
-            endHold()
+            // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
+            if (action.by == peerId && action.kind == holdRe && holdAnswers?.invoke(next) == true) endHold()
         }
         updatePlayer()
         publish()
@@ -1283,7 +1287,7 @@ public class WatchParty<T> internal constructor(
         val player = adapter?.takeIf { bound }
         val position = player?.let { wirePosition(it.positionMs) }
         player?.let { command(it) { pause() } }
-        hold("pause")
+        hold("pause") { true }
         send(Out.pause(position))
     }
 
@@ -1297,7 +1301,9 @@ public class WatchParty<T> internal constructor(
             endCatchUp()
             seekCommand(it, positionMs)
         }
-        hold("seek")
+        // The relay seeks to min(positionMs, durationMs) (SPEC.md §7.8).
+        val target = minOf(roomPositionMs, media?.durationMs ?: roomPositionMs)
+        hold("seek") { it.positionMs == target }
         send(Out.seek(roomPositionMs))
         // The queued local seek is an SDK seek: the player is `loading` until it has run (SDK.md §10.2 rule 5, §12).
         if (player != null) {
@@ -1326,7 +1332,7 @@ public class WatchParty<T> internal constructor(
             appliedRate = rate
             command(player) { setRate(rate) }
         }
-        hold("rate")
+        hold("rate") { it.rate == rate }
         send(Out.rate(rate))
     }
 
@@ -1448,9 +1454,13 @@ public class WatchParty<T> internal constructor(
         }
     }
 
-    /** No step until the relay's `room` carries an action, it refuses the command, or 2 s pass (SDK.md §12). */
-    private fun hold(type: String) {
+    /**
+     * No step until the relay's `room` carries this party's action of [type] that [answers] accepts, it refuses the
+     * command, or 2 s pass (SDK.md §12).
+     */
+    private fun hold(type: String, answers: (Room) -> Boolean) {
         holdRe = type
+        holdAnswers = answers
         holdTimer?.cancel()
         holdTimer = scope.after(Owp.COMMAND_HOLD_MS) { endHold() }
     }
@@ -1458,6 +1468,7 @@ public class WatchParty<T> internal constructor(
     private fun endHold() {
         if (holdRe == null) return
         holdRe = null
+        holdAnswers = null
         holdTimer?.cancel()
         holdTimer = null
         step()
@@ -1476,7 +1487,6 @@ public class WatchParty<T> internal constructor(
         statusTimer = null
         heartbeat?.cancel()
         heartbeat = null
-        endHold()
         updatePlayer()
         publish()
         val myGeneration = generation
@@ -1637,6 +1647,7 @@ public class WatchParty<T> internal constructor(
         holdTimer?.cancel()
         holdTimer = null
         holdRe = null
+        holdAnswers = null
         statusTimer?.cancel()
         statusTimer = null
         heartbeat?.cancel()

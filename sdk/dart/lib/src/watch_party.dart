@@ -159,9 +159,10 @@ final class WatchParty<T> {
   final Set<_Lane> _released = {};
   final List<Completer<void>> _releaseWaiters = [];
 
-  // The command hold (SDK.md §12).
+  // The command hold (SDK.md §12): the command's type, and which accepted snapshot answers it.
   Timer? _holdTimer;
   String? _holdRe;
+  bool Function(Room room)? _holdAnswers;
 
   // Status (SDK.md §10.3).
   _StatusKey? _lastStatus;
@@ -452,7 +453,6 @@ final class WatchParty<T> {
     _room = joined.room;
     _rev = joined.room.rev;
     _connection = Connection.connected;
-    _clearHold();
     _lastStatus = null;
     _lastStatusAt = null;
     final newEpoch = !resumed || joined.room.epoch != _epoch;
@@ -519,7 +519,11 @@ final class WatchParty<T> {
     final previous = _room;
     _room = room;
     _rev = room.rev;
-    if (action != null) _clearHold();
+    // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
+    final answers = _holdAnswers;
+    if (action != null && answers != null && action.by == _peerId && action.kind == _holdRe && answers(room)) {
+      _clearHold();
+    }
     if (newEpoch != null) {
       _epoch = room.epoch;
       _newEpoch(newEpoch.media);
@@ -1359,7 +1363,7 @@ final class WatchParty<T> {
       _command(lane, (p) => p.pause());
     }
     _send({'type': 'pause', if (position != null) 'positionMs': position});
-    _hold('pause');
+    _hold('pause', (_) => true);
   }
 
   /// Moves the room to [positionMs] of this player's own file.
@@ -1375,7 +1379,9 @@ final class WatchParty<T> {
       _seekCommand(lane, positionMs);
     }
     _send({'type': 'seek', 'positionMs': roomMs});
-    _hold('seek');
+    // The relay seeks to min(positionMs, durationMs) (SPEC.md §7.8).
+    final target = min(roomMs, _media!.durationMs);
+    _hold('seek', (room) => room.positionMs == target);
     // The queued local seek is an SDK seek: the player is loading until it has run (SDK.md §10.2 rule 5, §12).
     if (lane != null) _refresh();
   }
@@ -1392,7 +1398,7 @@ final class WatchParty<T> {
       _command(lane, (p) => p.setRate(rate));
     }
     _send({'type': 'rate', 'rate': rate});
-    _hold('rate');
+    _hold('rate', (room) => room.rate == rate);
   }
 
   /// Plays [media] in the room from [positionMs] of the host's own file.
@@ -1476,8 +1482,9 @@ final class WatchParty<T> {
 
   void _send(Map<String, Object?> message) => _conn!.send(message);
 
-  void _hold(String re) {
+  void _hold(String re, bool Function(Room room) answers) {
     _holdRe = re;
+    _holdAnswers = answers;
     _holdTimer?.cancel();
     _holdTimer = Timer(const Duration(milliseconds: _commandHoldMs), () {
       _clearHold();
@@ -1490,6 +1497,7 @@ final class WatchParty<T> {
     _holdTimer?.cancel();
     _holdTimer = null;
     _holdRe = null;
+    _holdAnswers = null;
   }
 
   void _checkMember() {
@@ -1624,6 +1632,7 @@ final class WatchParty<T> {
     _lastStatus = null;
     _lastStatusAt = null;
     _holdRe = null;
+    _holdAnswers = null;
   }
 
   void _checkOpen() {

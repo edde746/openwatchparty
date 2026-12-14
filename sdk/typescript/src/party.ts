@@ -192,7 +192,8 @@ export class WatchParty<T = unknown> {
   #releasedIdle: PromiseWithResolvers<void> | null = null;
   /** A step was requested while the attached adapter's lane was busy. */
   #stepWanted = false;
-  #hold: { re: string; timer: TimerHandle } | null = null;
+  /** The command hold (SDK.md §12): the command's type, and which accepted snapshot answers it. */
+  #hold: { re: string; answers: (room: Room) => boolean; timer: TimerHandle } | null = null;
   #playTimer: TimerHandle | undefined;
   #tickTimer: TimerHandle | undefined;
   #player: PlayerState = "idle";
@@ -551,7 +552,7 @@ export class WatchParty<T = unknown> {
       this.#enqueue(adapter, (a) => a.pause());
     }
     this.#link!.send(msg);
-    this.#holdFor("pause");
+    this.#holdFor("pause", () => true);
   }
 
   /**
@@ -574,8 +575,11 @@ export class WatchParty<T = unknown> {
       this.#endCatchUp();
       this.#seek(adapter, positionMs);
     }
-    this.#link!.send({ type: "seek", positionMs: Math.max(0, local) });
-    this.#holdFor("seek");
+    const sent = Math.max(0, local);
+    this.#link!.send({ type: "seek", positionMs: sent });
+    // The relay seeks to min(positionMs, durationMs) (SPEC.md §7.8).
+    const target = Math.min(sent, this.#media!.durationMs);
+    this.#holdFor("seek", (room) => room.positionMs === target);
     // The queued local seek is an SDK seek: the player is loading until it has run (SDK.md §10.2 rule 5, §12).
     if (seeks) this.#changed();
   }
@@ -592,7 +596,7 @@ export class WatchParty<T = unknown> {
       this.#enqueue(adapter, (a) => a.setRate?.(rate));
     }
     this.#link!.send({ type: "rate", rate });
-    this.#holdFor("rate");
+    this.#holdFor("rate", (room) => room.rate === rate);
   }
 
   /**
@@ -944,7 +948,11 @@ export class WatchParty<T = unknown> {
       this.#pendingSetMedia = false;
       this.#newEpoch();
     }
-    if (action !== null) this.#releaseHold();
+    const hold = this.#hold;
+    // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
+    if (action !== null && hold !== null && action.by === this.#peerId && action.kind === hold.re && hold.answers(room)) {
+      this.#releaseHold();
+    }
     this.#refreshPlayer();
     this.#publish();
     for (const e of participantEvents(before, room)) this.#emit(e);
@@ -1602,10 +1610,11 @@ export class WatchParty<T = unknown> {
     }
   }
 
-  #holdFor(re: string): void {
+  #holdFor(re: string, answers: (room: Room) => boolean): void {
     this.#releaseHold();
     this.#hold = {
       re,
+      answers,
       timer: setTimeout(() => {
         this.#hold = null;
         this.#step();

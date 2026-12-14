@@ -1072,11 +1072,11 @@ A failed check throws without sending and before any local effect. The error tel
 
 After `pause`, `seek` or `setRate`, bound or not, a command hold starts. No step runs until one of these happens:
 
-- The next accepted `room` carrying an `action` of §8 arrives.
+- An accepted `room` arrives carrying this party's own `action` of the command: its `by` is this party's peer ID and its `kind` is `pause`, `seek` or `rate`, matching the command. For `seek`, the snapshot's `positionMs` is also min(the sent `positionMs`, the media's `durationMs`), where `SPEC.md` §7.8 puts the room. For `rate`, the snapshot's `rate` is also the sent rate.
 - An `error` arrives with `re` `pause`, `seek` or `rate`, matching the command.
 - 2000 ms pass.
 
-The hold keeps snapshots already in flight from pulling the player back. A new command replaces the hold, and the hold's end runs a step. There is never a hold after `play`, `setMedia` or the host commands.
+The hold keeps snapshots already in flight from pulling the player back. Another participant's action, or this party's action for an earlier command, doesn't end it: those snapshots are older than the command. A drop doesn't end it either. A new command replaces the hold, and the hold's end runs a step. There is never a hold after `play`, `setMedia` or the host commands.
 
 ## 13. Offset
 

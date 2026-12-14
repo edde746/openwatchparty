@@ -197,6 +197,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
 
     private var holdTimer: Alarm?
     private var holdRe: String?
+    /// Which accepted snapshot answers the held command (SDK.md §12).
+    private var holdAnswers: ((Room) -> Bool)?
 
     // MARK: Status
 
@@ -598,7 +600,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
                 byMe: action.by != nil && action.by == peerId,
                 room: next
             ))
-            endHold()
+            // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
+            if action.by == peerId && action.kind == holdRe && holdAnswers?(next) == true { endHold() }
         }
         updatePlayer()
         publish()
@@ -1246,7 +1249,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         let player = bound ? adapter : nil
         let position = try player.map { try wirePosition($0.positionMs) }
         if let player { command(player) { try await $0.pause() } }
-        hold("pause")
+        hold("pause") { _ in true }
         send(Out.pause(positionMs: position))
     }
 
@@ -1262,7 +1265,9 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             endCatchUp()
             seekCommand(player, positionMs)
         }
-        hold("seek")
+        // The relay seeks to min(positionMs, durationMs) (SPEC.md §7.8).
+        let target = min(roomPositionMs, media?.durationMs ?? roomPositionMs)
+        hold("seek") { $0.positionMs == target }
         send(Out.seek(positionMs: roomPositionMs))
         // The queued local seek is an SDK seek: the player is loading until it has run (SDK.md §10.2 rule 5, §12).
         if seeks {
@@ -1289,7 +1294,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             appliedRate = rate
             command(player) { try await $0.setRate(rate) }
         }
-        hold("rate")
+        hold("rate") { $0.rate == rate }
         send(Out.rate(rate))
     }
 
@@ -1403,9 +1408,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         if room?.participant(peerId) == nil { throw PartyError(.invalidMessage, "no participant \(peerId)") }
     }
 
-    /// No step until the relay answers the command, or 2 s (SDK.md §12).
-    private func hold(_ type: String) {
+    /// No step until the relay's `room` carries this party's action of `type` that `answers` accepts, it refuses the
+    /// command, or 2 s pass (SDK.md §12).
+    private func hold(_ type: String, _ answers: @escaping (Room) -> Bool) {
         holdRe = type
+        holdAnswers = answers
         holdTimer?.cancel()
         holdTimer = clock.after(Owp.commandHoldMs) { [self] in endHold() }
     }
@@ -1413,6 +1420,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func endHold() {
         guard holdRe != nil else { return }
         holdRe = nil
+        holdAnswers = nil
         holdTimer?.cancel()
         holdTimer = nil
         step()
@@ -1431,7 +1439,6 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         statusTimer = nil
         heartbeat?.cancel()
         heartbeat = nil
-        endHold()
         updatePlayer()
         publish()
         let myGeneration = generation
@@ -1594,6 +1601,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         holdTimer?.cancel()
         holdTimer = nil
         holdRe = nil
+        holdAnswers = nil
         statusTimer?.cancel()
         statusTimer = nil
         heartbeat?.cancel()
