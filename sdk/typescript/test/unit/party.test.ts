@@ -499,6 +499,7 @@ test("attaching a refusing adapter with another ref unbinds it and ends blocked;
 
 /** The parts of an HTMLMediaElement that attachVideo uses. */
 class FakeVideo extends EventTarget {
+  currentSrc = "https://media.test/a.mp4";
   currentTime = 0;
   duration = 60;
   paused = true;
@@ -568,6 +569,52 @@ test("after the element pauses itself at its end, the first press on its play is
   video.dispatchEvent(new Event("play"));
   assert.deepEqual(sockets[0]!.types().filter((t) => t === "pause" || t === "play"), ["play"]);
   assert.equal(video.paused, true, "the element waits for the room");
+  party.leave();
+});
+
+test("videoAdapter keeps a stall the SDK paused in buffering until the element has data to play on", () => {
+  const video = new FakeVideo();
+  const adapter = videoAdapter(video as unknown as HTMLMediaElement);
+  // A frame, but nothing to play on with.
+  video.readyState = 2;
+  assert.equal(adapter.buffering, false, "a paused element that never ran into the stall isn't buffering");
+  video.paused = false;
+  assert.equal(adapter.buffering, true);
+  void adapter.pause();
+  assert.equal(adapter.buffering, true, "pausing doesn't bring any data");
+  video.readyState = 3;
+  assert.equal(adapter.buffering, false);
+  video.readyState = 2;
+  assert.equal(adapter.buffering, false, "the stall was resolved");
+  video.paused = false;
+  assert.equal(adapter.buffering, true);
+  void adapter.pause();
+  video.currentSrc = "https://media.test/b.mp4";
+  assert.equal(adapter.buffering, false, "another source ends the stall");
+});
+
+test("attachVideo: an element the SDK pauses in a stall is loading until it has data, not ready", async () => {
+  const { party, sockets } = await partyWithMedia();
+  await party.choose({ id: "A", ref: "A", durationMs: 60_000 });
+  const video = new FakeVideo();
+  video.readyState = 2;
+  attachVideo(party, video as unknown as HTMLMediaElement, "A");
+  sockets[0]!.deliver({ type: "room", ...joinedMessage().room, rev: 3, epoch: 1, phase: "playing", atMs: Date.now() });
+  await settle();
+  assert.equal(video.paused, false);
+  assert.equal(party.state.player, "buffering");
+  // The relay stalls the room on this player, and the SDK pauses the element.
+  const stall = { kind: "stall", by: "p1" };
+  const waiting = { phase: "waiting", waitingOn: ["p1"], atMs: Date.now(), action: stall };
+  sockets[0]!.deliver({ type: "room", ...joinedMessage().room, rev: 4, epoch: 1, ...waiting });
+  await settle();
+  assert.equal(video.paused, true);
+  assert.equal(party.state.player, "loading");
+  await advance(1000);
+  assert.equal(party.state.player, "loading");
+  video.readyState = 4;
+  video.dispatchEvent(new Event("canplay"));
+  assert.equal(party.state.player, "ready");
   party.leave();
 });
 

@@ -21,6 +21,9 @@ interface Commanded {
 /** The adapter of `video` and the record of what it was last commanded. */
 function adapterFor(video: HTMLMediaElement): { adapter: PlayerAdapter; commanded: Commanded } {
   const commanded: Commanded = { paused: video.paused, rate: video.playbackRate, seekTarget: null };
+  // The source of a stall that playback ran into and that a pause hasn't resolved: the element still has no data to
+  // play on with, so it stays buffering until that data comes, the media ends or the source changes.
+  let stalledOn: string | null = null;
   const adapter: PlayerAdapter = {
     get positionMs() {
       return Math.floor(video.currentTime * 1000);
@@ -32,7 +35,10 @@ function adapterFor(video: HTMLMediaElement): { adapter: PlayerAdapter; commande
       return video.paused;
     },
     get buffering() {
-      return !video.paused && !video.ended && video.readyState < HAVE_FUTURE_DATA;
+      const starved = !video.ended && video.readyState < HAVE_FUTURE_DATA;
+      if (!starved || video.currentSrc !== stalledOn) stalledOn = null;
+      if (starved && !video.paused) stalledOn = video.currentSrc;
+      return stalledOn !== null;
     },
     get firstFrameShown() {
       return video.readyState >= HAVE_CURRENT_DATA;
