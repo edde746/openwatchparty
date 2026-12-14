@@ -529,6 +529,35 @@ class PartyTest {
         assertEquals("pause", a.log.last(), "the lane goes on: ${a.log}")
     }
 
+    // -- Leaving while an answer is due (SDK.md §7.2, §14) ------------------------------------------------------------
+
+    @Test
+    fun leaveThenCloseWhileAJoinAwaitsItsAnswerStillLeavesTheRoomItJoined() = runTest {
+        val f = fixture()
+        val joining = async { runCatching { f.party.join("k7m-q2x") } }
+        val socket = f.relay.sockets.receive()
+        socket.next("join")
+        f.party.leave()
+        f.party.close()
+        assertEquals(PartyException.CANCELLED, assertIs<PartyException>(joining.await().exceptionOrNull()).code)
+        socket.reply(joined(rev = 1))
+        withTimeout(10_000) { socket.next("leave") }
+        assertEquals(1000, socket.closedByClient)
+    }
+
+    @Test
+    fun leaveThenCloseWhileAResumeAwaitsItsAnswerStillLeavesTheRoomItRejoined() = runTest {
+        val s = joinedSession()
+        s.socket.drop(1001)
+        val next = s.relay.sockets.receive()
+        next.next("resume")
+        s.party.leave()
+        s.party.close()
+        next.reply(joined(rev = 2))
+        withTimeout(10_000) { next.next("leave") }
+        assertEquals(1000, next.closedByClient)
+    }
+
     // -- resolveAgain (SDK.md §9.1) -----------------------------------------------------------------------------------
 
     @Test

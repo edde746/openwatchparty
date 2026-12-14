@@ -151,6 +151,9 @@ internal class ScriptedRelay(val port: Int, private val answer: (JsonObject) -> 
 
     val url: String = "ws://127.0.0.1:$port/v1/ws"
 
+    /** How many WebSocket close frames clients sent. */
+    val closes = AtomicInteger()
+
     init {
         thread(isDaemon = true) {
             while (!server.isClosed) {
@@ -196,7 +199,10 @@ internal class ScriptedRelay(val port: Int, private val answer: (JsonObject) -> 
             val payload = ByteArray(length).also { input.readFully(it) }
             for (i in payload.indices) payload[i] = (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
             when (first and 0x0F) {
-                0x8 -> return
+                0x8 -> {
+                    closes.incrementAndGet()
+                    return
+                }
                 0x1 -> {
                     val message = Json.parseToJsonElement(payload.decodeToString()).jsonObject
                     val reply = if (message["type"]?.jsonPrimitive?.content == "ping") {

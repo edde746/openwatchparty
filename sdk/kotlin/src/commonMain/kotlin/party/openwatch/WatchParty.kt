@@ -185,6 +185,12 @@ public class WatchParty<T> internal constructor(
     private var startResult: CompletableDeferred<*>? = null
     private var startSent = false
 
+    /**
+     * Attempts that sent `create`, `join` or `resume` and outlived their session: each waits for its answer to leave a
+     * room it joined, and [close] ends the party's scope only after them (SDK.md §7.2, §14).
+     */
+    private val answering = mutableListOf<Job>()
+
     // -- Create and join ----------------------------------------------------------------------------------------------
 
     /**
@@ -335,7 +341,7 @@ public class WatchParty<T> internal constructor(
     private fun cancelAttempt() {
         val job = startJob
         val result = startResult
-        if (!startSent) job?.cancel()
+        if (startSent) job?.let(::keepAnswering) else job?.cancel()
         resetSession()
         connection = Connection.IDLE
         publish()
@@ -1537,14 +1543,13 @@ public class WatchParty<T> internal constructor(
      */
     public fun close(): Job {
         if (closed) return released()
-        val answering = startJob?.takeIf { connection == Connection.CONNECTING && startSent }
-        val resuming = reconnecting?.takeIf { connection == Connection.RECONNECTING && resumeSent }
         leave()
         release()
         closed = true
         // Released adapters' lanes run out first, a rate restore included (SDK.md §11.2).
         val done = released()
-        val waits = listOfNotNull(answering, resuming)
+        val waits = answering.filter { it.isActive }
+        answering.clear()
         if (waits.isEmpty() && done.isCompleted) {
             scope.cancel()
         } else {
@@ -1555,6 +1560,11 @@ public class WatchParty<T> internal constructor(
             }
         }
         return done
+    }
+
+    private fun keepAnswering(job: Job) {
+        answering.removeAll { !it.isActive }
+        answering += job
     }
 
     /** SDK.md §7.4: the end releases the adapter, while the room's rate is still known for a rate restore. */
@@ -1580,7 +1590,7 @@ public class WatchParty<T> internal constructor(
         tick = null
         // A resume attempt that sent `resume` waits for its answer, and a `joined` waiting for its clock leaves now.
         resumeCheck?.invoke()
-        if (!resumeSent) reconnecting?.cancel()
+        if (resumeSent) reconnecting?.let(::keepAnswering) else reconnecting?.cancel()
         resumeCheck = null
         reconnecting = null
         resumeSent = false

@@ -6,6 +6,8 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -163,45 +165,11 @@ internal class IntegrationTest : RelayTest() {
      */
     @Test
     fun aRelayMessageOf32768BytesAndMoreIsAccepted() = test {
-        val (code, peerId, token) = Triple("K7MQ2X", "p1", "A".repeat(43))
+        val code = "K7MQ2X"
         val scripted = use(
             ScriptedRelay(Ports.take()) { message ->
                 if (message["type"]?.jsonPrimitive?.content != "join") return@ScriptedRelay null
-                buildJsonObject {
-                    put("type", "joined")
-                    put("code", code)
-                    putJsonObject("you") {
-                        put("peerId", peerId)
-                        put("token", token)
-                    }
-                    putJsonObject("room") {
-                        put("rev", 1)
-                        put("code", code)
-                        put("epoch", 0)
-                        put("phase", "idle")
-                        put("positionMs", 0)
-                        put("atMs", 0)
-                        put("rate", 1.0)
-                        put("control", "host")
-                        put("locked", false)
-                        putJsonArray("waitingOn") {}
-                        putJsonArray("participants") {
-                            addJsonObject {
-                                put("peerId", peerId)
-                                put("name", "Ben")
-                                put("client", "OwpKotlinTest/1.0")
-                                put("host", true)
-                                put("connected", true)
-                                put("player", "idle")
-                                put("match", JsonNull)
-                                put("offsetMs", 0)
-                            }
-                        }
-                    }
-                    put("media", JsonNull)
-                    put("serverTime", System.currentTimeMillis())
-                    put("padding", "x".repeat(32768))
-                }.toString()
+                JsonObject(joined(code) + ("padding" to JsonPrimitive("x".repeat(32768)))).toString()
             },
         )
         val measured = Measured(KtorTransport(http, scope), scope)
@@ -219,6 +187,57 @@ internal class IntegrationTest : RelayTest() {
         assertTrue(measured.largest > 32768, "the largest message was ${measured.largest} bytes")
         assertEquals(Connection.CONNECTED, party.state.value.connection)
         assertEquals("K7MQ2X", party.state.value.room?.code)
+    }
+
+    /** On the parties' one queued thread, `close()` sends the WebSocket close before the party's scope ends. */
+    @Test
+    fun closeSendsTheWebSocketClose() = test {
+        val scripted = use(
+            ScriptedRelay(Ports.take()) { message ->
+                if (message["type"]?.jsonPrimitive?.content == "join") joined("K7MQ2X").toString() else null
+            },
+        )
+        val party = party(relaysAt(scripted.port), "Ben")
+        party.join("K7MQ2X")
+        party.close()
+        eventually("the WebSocket close") { scripted.closes.get() > 0 }
+    }
+
+    /** A scripted relay's `joined` into room [code], whose only participant is this party, its host. */
+    private fun joined(code: String): JsonObject = buildJsonObject {
+        val peerId = "p1"
+        put("type", "joined")
+        put("code", code)
+        putJsonObject("you") {
+            put("peerId", peerId)
+            put("token", "A".repeat(43))
+        }
+        putJsonObject("room") {
+            put("rev", 1)
+            put("code", code)
+            put("epoch", 0)
+            put("phase", "idle")
+            put("positionMs", 0)
+            put("atMs", 0)
+            put("rate", 1.0)
+            put("control", "host")
+            put("locked", false)
+            putJsonArray("waitingOn") {}
+            putJsonArray("participants") {
+                addJsonObject {
+                    put("peerId", peerId)
+                    put("name", "Ben")
+                    put("client", "OwpKotlinTest/1.0")
+                    put("host", true)
+                    put("connected", true)
+                    put("player", "idle")
+                    put("match", JsonNull)
+                    put("offsetMs", 0)
+                }
+            }
+        }
+        put("media", JsonNull)
+        put("serverTime", System.currentTimeMillis())
     }
 
     /** Records the UTF-8 size of the largest text message its sockets receive. */

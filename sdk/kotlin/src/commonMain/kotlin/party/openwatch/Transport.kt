@@ -4,7 +4,6 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
-import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -65,16 +64,10 @@ internal class KtorTransport(private val http: HttpClient, private val scope: Co
                 session.outgoing.trySend(Frame.Text(text))
             }
 
+            // Queued at once, like a text message, so the close goes out even when the party's scope ends right after.
+            // A session that is closed already refuses it.
             override fun close(code: Int) {
-                scope.launch {
-                    try {
-                        session.close(CloseReason(code.toShort(), ""))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Already closed.
-                    }
-                }
+                session.outgoing.trySend(Frame.Close(CloseReason(code.toShort(), "")))
             }
         }
     }
