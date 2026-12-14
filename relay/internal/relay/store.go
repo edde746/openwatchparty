@@ -226,6 +226,10 @@ func (s *Server) restore() {
 	}
 	now, wall := s.now(), time.Now()
 	invalid, expired := 0, 0
+	// A restored room's timers can fire during the loop. Holding s.mu makes an
+	// expiry's removeRoom wait until every room is in the map.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range file.Rooms {
 		r, err := s.restoreRoom(&file.Rooms[i], now, wall)
 		switch {
@@ -246,6 +250,7 @@ func (s *Server) restore() {
 }
 
 // restoreRoom rebuilds one saved room; nil without error when it has expired.
+// The caller holds s.mu, or nothing else uses s.
 func (s *Server) restoreRoom(rec *roomRecord, now int64, wall time.Time) (*Room, error) {
 	if !validCode(rec.Code) || s.rooms[rec.Code] != nil {
 		return nil, errors.New("bad or duplicate code")
@@ -264,6 +269,8 @@ func (s *Server) restoreRoom(rec *roomRecord, now int64, wall time.Time) (*Room,
 		return nil, errors.New("bad room fields")
 	}
 	r := newRoom(s, rec.Code, now)
+	r.mu.Lock() // the timers armed below run under r.mu
+	defer r.mu.Unlock()
 	r.createdAt = time.UnixMilli(createdMs)
 	r.rev, r.epoch, r.rate, r.control, r.locked, r.peerSeq = rec.Rev, rec.Epoch, rec.Rate, rec.Control, rec.Locked, rec.PeerSeq
 	if rec.Media != nil {

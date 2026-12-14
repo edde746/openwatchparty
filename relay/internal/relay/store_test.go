@@ -145,6 +145,36 @@ func TestRestoreRoomAge(t *testing.T) {
 	}
 }
 
+// TestRestoredRoomsExpiringAtStartLeave: with a maximum room age of a few
+// milliseconds, restored rooms expire while later rooms are still being
+// restored. Each one still leaves the registry, so none stays joinable after
+// closing.
+func TestRestoredRoomsExpiringAtStartLeave(t *testing.T) {
+	cfg := testConfig()
+	cfg.StateDir = t.TempDir()
+	cfg.TimerScale = 3.0 / maxRoomAgeMs
+	file := stateFile{Version: stateVersion}
+	createdAt := time.Now().Add(time.Hour).UnixMilli() // counts as now: the whole maximum age is left
+	for i := range 2000 {
+		code := []byte(strings.Repeat("2", codeLength))
+		for j, n := 0, i; n > 0; j, n = j+1, n/len(codeAlphabet) {
+			code[j] = codeAlphabet[n%len(codeAlphabet)]
+		}
+		file.Rooms = append(file.Rooms, roomRecord{Code: string(code), CreatedAt: createdAt, Rev: 1, Rate: 1,
+			Control: controlHost, Participants: []participantRecord{{PeerID: "p1",
+				TokenHash: strings.Repeat("A", 43), Name: "H", Client: "T/1", Host: true}}})
+	}
+	if err := os.WriteFile(filepath.Join(cfg.StateDir, roomsFile), encode(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr := startRelay(t, cfg)
+	for deadline := time.Now().Add(3 * time.Second); tr.srv.roomCount() > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d expired rooms stayed in the registry", tr.srv.roomCount())
+		}
+	}
+}
+
 // TestRestoreChecksOffsets: a saved participant's offsetMs past ±604800000
 // makes the room invalid, as a status with it would have been refused.
 func TestRestoreChecksOffsets(t *testing.T) {
