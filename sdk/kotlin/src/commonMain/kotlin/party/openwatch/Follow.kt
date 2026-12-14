@@ -127,7 +127,7 @@ internal fun reconcile(input: StepInput): StepOutput {
     // Both within the end margin: no seek, and a paused player stays paused only at its file's actual end.
     if (end != null && target >= end && input.playerPositionMs >= end) {
         setRate(input.rate)
-        if (input.paused && input.playerPositionMs < input.playerDurationMs!!) actions += StepAction.Play
+        if (input.paused && input.playerPositionMs < input.playerDurationMs) actions += StepAction.Play
         return StepOutput(actions, nudging = false, playInMs = null)
     }
     val drift = input.playerPositionMs - target
