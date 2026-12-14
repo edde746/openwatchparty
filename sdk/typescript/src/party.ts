@@ -909,11 +909,13 @@ export class WatchParty<T = unknown> {
     const own = this.#pendingSetMedia ? this.#own : null;
     if (own !== null) {
       // A new epoch with the descriptor in flight answers it; otherwise it never reached the room, or a clear followed
-      // it. The host sends it again after the status unless a clear followed, and a waiting one keeps waiting; else
-      // both are dropped (SDK.md §14).
+      // it. After a clear it isn't sent again, and a waiting one, made after the clear, goes out in its place.
+      // Otherwise the host sends it again after the status, and a waiting one keeps waiting. A guest drops both
+      // (SDK.md §14).
       const host = joined.room.participants.some((p) => p.peerId === joined.peerId && p.host);
-      if (newEpoch && joined.media !== null && mediaEquals(joined.media, own.media)) send = this.#takeWaitingSetMedia();
-      else if (host && !this.#setMediaCleared) send = own;
+      const answered = newEpoch && joined.media !== null && mediaEquals(joined.media, own.media);
+      if (answered || this.#setMediaCleared) send = this.#takeWaitingSetMedia();
+      else if (host) send = own;
       else this.#waitingSetMedia = null;
       this.#pendingSetMedia = send !== null;
     }

@@ -801,6 +801,30 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §10.2, §14: the host shares Heat, clears it and shares Ronin, which waits for Heat's answer. The relay
+	// applied Heat and the clear, and the drop loses both answers. The joined's epoch has no media, so it doesn't
+	// answer Heat, and Heat isn't sent again since the clear followed it; Ronin, asked for after the clear, goes out
+	// right after the status.
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a setMedia made after a clear goes out after a resume that finds the one before the clear unanswered", s)
+		room := tr.hostJoined()
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{
+			Send: objs(o("type", "setMedia", "media", heat(), "positionMs", 0)),
+		})
+		tr.do(call("clearMedia"), out{Send: objs(o("type", "clearMedia"))})
+		tr.do(call("setMedia", "media", rsRonin(), "ref", "ronin"), out{})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		room.Rev, room.Epoch = 4, 2
+		tr.do(recv(joinedMsg("ann", room, nil, tr.relayNow())), out{
+			Send:  objs(tr.status(2, "idle", nil), o("type", "setMedia", "media", rsRonin(), "positionMs", 0)),
+			State: state("connection", "connected", "room", 4, "media", nil),
+		})
+		add(tr)
+	}
+
 	// SDK.md §8, §9.1, §10.2, §13, §14: a reconnect's joined whose epoch differs runs a new epoch: the offset set
 	// while reconnecting goes back to 0, the choice and candidates clear, the bound adapter unbinds and pauses once,
 	// and the other participant's media starts a search; the status right after joined reports it.

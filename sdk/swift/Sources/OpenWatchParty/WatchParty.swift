@@ -561,17 +561,18 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         }
         let starts = !resumed || joined.room.epoch != epoch || !sameMedia
         // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
-        // reached the room, or a clear followed it: the host sends it again unless a clear followed, and a waiting one
-        // keeps waiting; else both are given up (SDK.md §10.2, §14). Either goes out after the status.
+        // reached the room, or a clear followed it. After a clear it isn't sent again, and a waiting one, made after
+        // the clear, is in flight in its place. Otherwise the host sends it again and a waiting one keeps waiting; a
+        // guest gives both up (SDK.md §10.2, §14). Either goes out after the status.
         var next: SetMediaCall?
         if pendingSetMedia != nil {
             let isHost = joined.room.participants.contains { $0.peerId == joined.peerId && $0.host }
             var answered = false
             if starts, let received = joined.media, let own { answered = received.sameDescriptor(as: own.media) }
-            if answered {
+            if answered || setMediaCleared {
                 next = takeWaitingSetMedia()
                 pendingSetMedia = next?.text
-            } else if !isHost || setMediaCleared {
+            } else if !isHost {
                 pendingSetMedia = nil
                 waitingSetMedia = nil
             }

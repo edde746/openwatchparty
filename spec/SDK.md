@@ -817,7 +817,7 @@ One `setMedia` of this party is in flight at a time. It is in flight from sendin
 
 The relay handles a connection's messages in order, and this party never has a second `setMedia` there, so the first of these after the send is its answer. Other new epochs leave it in flight: a `clearMedia` starts an epoch with null media, though its action is this party's too, and another host's `setMedia` carries their action.
 
-A `setMedia` call while one is in flight sends nothing yet. It waits, and replaces a call already waiting, since only the latest choice counts. When the one in flight is answered, the SDK handles the answer first, so a new epoch is checked against the descriptor in flight (§9.1). Then, if the party is host in the snapshot of that moment, it sends the waiting call, which is in flight in turn. Otherwise it drops it. On a `joined`, that send comes right after the `status` of §7.3. `clearMedia` drops a waiting call, which would otherwise follow it. It also keeps a resume from sending the one in flight again (§14), since the clear came after it.
+A `setMedia` call while one is in flight sends nothing yet. It waits, and replaces a call already waiting, since only the latest choice counts. When the one in flight is answered, the SDK handles the answer first, so a new epoch is checked against the descriptor in flight (§9.1). Then, if the party is host in the snapshot of that moment, it sends the waiting call, which is in flight in turn. Otherwise it drops it. On a `joined`, that send comes right after the `status` of §7.3. `clearMedia` drops a waiting call, which would otherwise follow it. It also keeps a resume from sending the one in flight again, since the clear came after it, and a call made after the clear then goes out in its place (§14).
 
 `setMedia` is pending from the call until none of this party's is in flight. The call unbinds without a pause. A reconnect's `joined` answers the one in flight, sends it again or ends it, as §14 describes.
 
@@ -1161,7 +1161,11 @@ On `resume_failed` or `client_blocked`, the party ends with `lost` carrying that
 
 A reconnect's `joined` answers the `setMedia` still in flight (§10.2) when it starts a new epoch whose media equals that descriptor, compared as §9.1 compares own media. Then the waiting call goes out as §10.2 says.
 
-Otherwise that `setMedia` never reached the room, or a `clearMedia` of this party followed it. If the snapshot lists this party as host and no `clearMedia` followed it, the SDK sends the same `setMedia` again right after the `status` of §7.3. It stays in flight, and a waiting call keeps waiting. Otherwise it stops being pending, and a waiting call is dropped.
+Otherwise that `setMedia` never reached the room, or a `clearMedia` of this party followed it:
+
+- When a `clearMedia` followed it, it stops being pending and isn't sent again. A waiting call was made after that `clearMedia`, which dropped any earlier one. It goes out right after the `status` of §7.3 as the call in flight when the snapshot lists this party as host, and is dropped otherwise.
+- When none followed it and the snapshot lists this party as host, the SDK sends the same `setMedia` again right after the `status` of §7.3. It stays in flight, and a waiting call keeps waiting.
+- Otherwise it stops being pending, and a waiting call is dropped.
 
 ### While reconnecting
 

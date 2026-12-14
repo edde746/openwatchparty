@@ -541,15 +541,17 @@ public class WatchParty<T> internal constructor(
         // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
         val starts = !resumed || joined.room.epoch != epoch || joined.media != media
         // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
-        // reached the room, or a clear followed it: the host sends it again unless a clear followed, and a waiting one
-        // keeps waiting; else both are given up (SDK.md §10.2, §14). Either goes out after the status.
+        // reached the room, or a clear followed it. After a clear it isn't sent again, and a waiting one, made after
+        // the clear, is in flight in its place. Otherwise the host sends it again and a waiting one keeps waiting; a
+        // guest gives both up (SDK.md §10.2, §14). Either goes out after the status.
         var next: SetMediaCall<T>? = null
         if (pendingSetMedia != null) {
             val hosting = joined.room.participants.any { it.peerId == joined.peerId && it.host }
-            if (starts && joined.media != null && joined.media == own?.media) {
+            val answered = starts && joined.media != null && joined.media == own?.media
+            if (answered || setMediaCleared) {
                 next = takeWaitingSetMedia()
                 pendingSetMedia = next?.text
-            } else if (!hosting || setMediaCleared) {
+            } else if (!hosting) {
                 pendingSetMedia = null
                 waitingSetMedia = null
             }

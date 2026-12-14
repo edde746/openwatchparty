@@ -477,15 +477,17 @@ final class WatchParty<T> {
     final newEpoch = !resumed || joined.room.epoch != _epoch || joined.media != _media;
     _epoch = joined.room.epoch;
     // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
-    // reached the room, or a clear followed it: the host sends it again unless a clear followed, and a waiting one
-    // keeps waiting; else both are dropped (SDK.md §10.2, §14). Either goes out after the status.
+    // reached the room, or a clear followed it. After a clear it isn't sent again, and a waiting one, made after the
+    // clear, is in flight in its place. Otherwise the host sends it again and a waiting one keeps waiting; a guest
+    // drops both (SDK.md §10.2, §14). Either goes out after the status.
     _SetMedia<T>? next;
     if (_pendingSetMedia != null) {
       final hosting = joined.room.participant(joined.peerId)?.host ?? false;
-      if (newEpoch && joined.media != null && joined.media == _own?.media) {
+      final answered = newEpoch && joined.media != null && joined.media == _own?.media;
+      if (answered || _setMediaCleared) {
         next = _takeWaitingSetMedia();
         _pendingSetMedia = next?.message;
-      } else if (!hosting || _setMediaCleared) {
+      } else if (!hosting) {
         _pendingSetMedia = null;
         _waitingSetMedia = null;
       }
