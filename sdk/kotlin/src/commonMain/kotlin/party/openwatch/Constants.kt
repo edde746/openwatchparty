@@ -51,8 +51,9 @@ internal object Owp {
     const val SEEK_MS: Long = 2000
     const val SEEK_ONLY_MS: Long = 1000
     const val HELD_SEEK_MS: Long = 500
-    const val SEEK_LEAD_MS: Long = 250
-    const val SEEK_LEAD_MAX_MS: Long = 10000
+    const val SEEK_MARGIN_MS: Long = 250
+    const val SEEK_MARGIN_MAX_MS: Long = 5000
+    const val CATCH_UP_WAIT_MAX_MS: Long = 10000
     const val SEEK_COOLDOWN_MS: Long = 2000
     const val CATCH_UP_RETRIES: Long = 3
     const val CATCH_UP_BACKOFF_MS: Long = 5000

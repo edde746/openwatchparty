@@ -57,8 +57,9 @@ const NUDGE_EXIT_MS = 150;
 const SEEK_MS = 2000;
 const SEEK_ONLY_MS = 1000;
 const NUDGE = 0.04;
-const SEEK_LEAD_MS = 250;
-const SEEK_LEAD_MAX_MS = 10000;
+const SEEK_MARGIN_MS = 250;
+const SEEK_MARGIN_MAX_MS = 5000;
+const CATCH_UP_WAIT_MAX_MS = 10000;
 const SEEK_COOLDOWN_MS = 2000;
 const CATCH_UP_RETRIES = 3;
 const CATCH_UP_BACKOFF_MS = 5000;
@@ -105,8 +106,8 @@ export function reconcile(input: StepInput): StepResult {
   const accuracy = player.seekAccuracyMs;
   const took = input.seekTookMs ?? 0;
   const play = input.playTookMs ?? 0;
-  // The catch-up lands where the room will be once the seek has landed and the player has started.
-  const lead = Math.min(SEEK_LEAD_MAX_MS, took + play + Math.max(SEEK_LEAD_MS, Math.floor((took + play) / 4)));
+  // The catch-up lands where the room will be once the seek has landed and the player has started, plus a margin.
+  const lead = took + play + Math.min(SEEK_MARGIN_MAX_MS, Math.max(SEEK_MARGIN_MS, Math.floor((took + play) / 4)));
   const cooled = input.sinceSeekMs === null || input.sinceSeekMs >= cooldown(input.catchUps, took);
   const setRate = (want: number) => {
     if (player.canSetRate && Math.abs(player.rate - want) > RATE_EPSILON) {
@@ -138,7 +139,7 @@ export function reconcile(input: StepInput): StepResult {
   out.catchUps = input.catchUps;
   if (input.catchingUp && player.paused && drift > 0 && player.positionMs <= input.durationMs + input.offsetMs) {
     const wait = Math.ceil(drift / rate) - play;
-    if (wait <= SEEK_LEAD_MAX_MS) {
+    if (wait <= CATCH_UP_WAIT_MAX_MS) {
       setRate(rate);
       if (wait > 0) {
         out.playInMs = wait;

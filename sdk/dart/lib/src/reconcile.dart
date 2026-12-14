@@ -10,8 +10,9 @@ const int nudgeExitMs = 150;
 const int seekThresholdMs = 2000;
 const int seekOnlyThresholdMs = 1000;
 const double nudgeFactor = 0.04;
-const int seekLeadMs = 250;
-const int seekLeadMaxMs = 10000;
+const int seekMarginMs = 250;
+const int seekMarginMaxMs = 5000;
+const int catchUpWaitMaxMs = 10000;
 const int seekCooldownMs = 2000;
 const int catchUpRetries = 3;
 const int catchUpBackoffMs = 5000;
@@ -149,8 +150,8 @@ StepResult reconcileStep({
 
   final took = seekTookMs ?? 0;
   final play = playTookMs ?? 0;
-  // The catch-up lands where the room will be once the seek has landed and the player has started.
-  final lead = min<int>(seekLeadMaxMs, took + play + max(seekLeadMs, (took + play) ~/ 4));
+  // The catch-up lands where the room will be once the seek has landed and the player has started, plus a margin.
+  final lead = took + play + min<int>(seekMarginMaxMs, max(seekMarginMs, (took + play) ~/ 4));
   final cooled = sinceSeekMs == null || sinceSeekMs >= _seekCooldown(catchUps, took);
   final end = _end(player.durationMs);
   int clamp(int x) => _clamp(x, end);
@@ -203,7 +204,7 @@ StepResult reconcileStep({
   // start, and then plays.
   if (catchingUp && player.paused && drift > 0 && player.positionMs <= durationMs + offsetMs) {
     final wait = (drift / rate).ceil() - play;
-    if (wait <= seekLeadMaxMs) {
+    if (wait <= catchUpWaitMaxMs) {
       setRate(rate);
       if (wait > 0) return StepResult(actions, false, wait, catchingUp: true, catchUps: catchUps);
       actions.add(const PlayAction());

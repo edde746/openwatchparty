@@ -25,8 +25,9 @@ const (
 	driftSeekMs         = 2000
 	driftSeekOnlyMs     = 1000
 	nudgeFactor         = 0.04
-	seekLeadMs          = 250
-	seekLeadMaxMs       = 10000
+	seekMarginMs        = 250
+	seekMarginMaxMs     = 5000
+	catchUpWaitMaxMs    = 10000
 	seekCooldownMs      = 2000
 	catchUpRetries      = 3
 	catchUpBackoffMs    = 5000
@@ -183,8 +184,8 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 	if in.PlayTookMs != nil {
 		play = *in.PlayTookMs
 	}
-	// The catch-up lands where the room will be once the seek has landed and the player has started.
-	lead := min(seekLeadMaxMs, took+play+max(seekLeadMs, (took+play)/4))
+	// The catch-up lands where the room will be once the seek has landed and the player has started, plus a margin.
+	lead := took + play + min(seekMarginMaxMs, max(seekMarginMs, (took+play)/4))
 	cooldown := int64(seekCooldownMs)
 	if in.CatchUps >= catchUpRetries {
 		backoff := int64(catchUpBackoffMs)
@@ -254,7 +255,7 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 	// start, and then plays.
 	out.CatchUps = in.CatchUps
 	if in.CatchingUp && p.Paused && drift > 0 && p.PositionMs <= in.DurationMs+in.OffsetMs {
-		if wait := int64(math.Ceil(float64(drift)/rate)) - play; wait <= seekLeadMaxMs {
+		if wait := int64(math.Ceil(float64(drift)/rate)) - play; wait <= catchUpWaitMaxMs {
 			setRate(rate)
 			if wait > 0 {
 				out.PlayInMs = new(wait)

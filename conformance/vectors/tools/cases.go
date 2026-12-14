@@ -522,9 +522,21 @@ func reconcileTable() Table {
 		in.Player.PositionMs = 67000
 		took(in, 1004)
 	})
-	add("catch-up: the lead is at most 10000 ms", func(in *ReconcileIn) {
+	add("catch-up: a 13000 ms seek leads by 13000 ms plus a quarter", func(in *ReconcileIn) {
 		in.Player.PositionMs = 67000
-		took(in, 8001)
+		took(in, 13000)
+	})
+	add("catch-up: the margin is at most 5000 ms", func(in *ReconcileIn) {
+		in.Player.PositionMs = 67000
+		took(in, 20004)
+	})
+	add("catch-up: a 13000 ms seek waits for the room after landing ahead", func(in *ReconcileIn) {
+		in.Player.Paused = true
+		in.Player.PositionMs = 73250
+		in.CatchingUp = true
+		in.CatchUps = 1
+		took(in, 13000)
+		in.SinceSeekMs = new(int64(13000))
 	})
 	add("catch-up: the lead advances at room rate 2", func(in *ReconcileIn) {
 		in.Room.Rate = 2

@@ -1074,7 +1074,8 @@ func partyFollowTraces() []Case {
 
 	// SDK.md §10.3, §11.2: seeks that take longer each time (2500, 6000, 9000 ms) land behind three times in a row,
 	// loading throughout (the heartbeat repeats it at 15250). After the third, p1 plays 1500 ms behind and the next
-	// seek waits for the backoff, 5000 ms after the last seek ended (local 22500), with the lead at its 10000 ms cap.
+	// seek waits for the backoff, 5000 ms after the last seek ended (local 22500), leading by 9000 + 2250 ms. That
+	// seek takes 9000 ms too and lands 2250 ms ahead: p1 waits for the room and plays in step.
 	{
 		tr := newTrace("catch-up: after three catch-ups in a row the next waits 5000 ms from the last seek's end", setup())
 		followCatchUp(tr)
@@ -1090,10 +1091,21 @@ func partyFollowTraces() []Case {
 			State:   state("player", "ready"),
 		})
 		tr.do(advance(4999), out{})
+		tr.do(hold("p1"), out{})
 		tr.do(advance(1), out{
-			Command: objs(cmd("p1", "pause"), cmd("p1", "seek", "positionMs", 642_500)),
+			Command: objs(cmd("p1", "pause")),
 			Send:    objs(tr.status(2, "loading", m500)),
 			State:   state("player", "loading"),
+		})
+		tr.do(hold("p1"), out{})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 643_750))})
+		tr.do(advance(9000), out{})
+		tr.do(finish("p1"), out{})
+		tr.do(advance(2249), out{})
+		tr.do(advance(1), out{
+			Command: objs(cmd("p1", "play")),
+			Send:    objs(tr.status(2, "ready", m500)),
+			State:   state("player", "ready"),
 		})
 		add(tr)
 	}

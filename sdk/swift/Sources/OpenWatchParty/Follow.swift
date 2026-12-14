@@ -82,8 +82,8 @@ func reconcile(_ input: StepInput) -> StepOutput {
     if input.phase == .idle { return StepOutput(actions: actions, nudging: false, playInMs: nil) }
     let took = input.seekTookMs ?? 0
     let play = input.playTookMs ?? 0
-    // The catch-up lands where the room will be once the seek has landed and the player has started.
-    let lead = min(Owp.seekLeadMaxMs, took + play + max(Owp.seekLeadMs, (took + play) / 4))
+    // The catch-up lands where the room will be once the seek has landed and the player has started, plus a margin.
+    let lead = took + play + min(Owp.seekMarginMaxMs, max(Owp.seekMarginMs, (took + play) / 4))
     let cooled = input.sinceSeekMs.map { $0 >= seekCooldown(catchUps: input.catchUps, took: took) } ?? true
     let end = input.playerDurationMs.flatMap { $0 > 0 ? max(0, $0 - Owp.endMarginMs) : nil }
     func clamp(_ x: Int64) -> Int64 {
@@ -130,7 +130,7 @@ func reconcile(_ input: StepInput) -> StepOutput {
     // start, and then plays.
     if input.catchingUp && input.paused && drift > 0 && input.playerPositionMs <= input.durationMs + input.offsetMs {
         let wait = Int64((Double(drift) / input.rate).rounded(.up)) - play
-        if wait <= Owp.seekLeadMaxMs {
+        if wait <= Owp.catchUpWaitMaxMs {
             setRate(input.rate)
             if wait > 0 {
                 return StepOutput(

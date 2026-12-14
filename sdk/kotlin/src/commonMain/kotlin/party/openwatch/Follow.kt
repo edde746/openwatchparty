@@ -91,8 +91,8 @@ internal fun reconcile(input: StepInput): StepOutput {
     if (input.phase == Phase.IDLE) return StepOutput(actions, nudging = false, playInMs = null)
     val took = input.seekTookMs ?: 0L
     val play = input.playTookMs ?: 0L
-    // The catch-up lands where the room will be once the seek has landed and the player has started.
-    val lead = minOf(Owp.SEEK_LEAD_MAX_MS, took + play + maxOf(Owp.SEEK_LEAD_MS, (took + play) / 4))
+    // The catch-up lands where the room will be once the seek has landed and the player has started, plus a margin.
+    val lead = took + play + minOf(Owp.SEEK_MARGIN_MAX_MS, maxOf(Owp.SEEK_MARGIN_MS, (took + play) / 4))
     val cooled = input.sinceSeekMs == null || input.sinceSeekMs >= seekCooldown(input.catchUps, took)
     val end = input.playerDurationMs?.takeIf { it > 0 }?.let { maxOf(0L, it - Owp.END_MARGIN_MS) }
     fun clamp(x: Long): Long = maxOf(0L, x).let { if (end != null) minOf(it, end) else it }
@@ -131,7 +131,7 @@ internal fun reconcile(input: StepInput): StepOutput {
     // start, and then plays.
     if (input.catchingUp && input.paused && drift > 0 && input.playerPositionMs <= input.durationMs + input.offsetMs) {
         val wait = ceil(drift.toDouble() / input.rate).toLong() - play
-        if (wait <= Owp.SEEK_LEAD_MAX_MS) {
+        if (wait <= Owp.CATCH_UP_WAIT_MAX_MS) {
             setRate(input.rate)
             if (wait > 0) return StepOutput(actions, nudging = false, playInMs = wait, catchingUp = true, catchUps = input.catchUps)
             actions += StepAction.Play

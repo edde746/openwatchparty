@@ -118,9 +118,9 @@ func TestReconcileBands(t *testing.T) {
 	}
 }
 
-// A catch-up seek leads by the last seek's and play's durations plus max(250, a quarter of them), at most 10000 ms, and
-// the paused player then waits ceil(drift / rate) ms less the play's duration for the room; after three catch-ups in a
-// row the cooldown is the last seek's duration plus 5000 ms, doubling to at most 30000 ms.
+// A catch-up seek leads by the last seek's and play's durations plus a margin of a quarter of them, at least 250 and
+// at most 5000 ms, and the paused player then waits ceil(drift / rate) ms less the play's duration for the room; after
+// three catch-ups in a row the cooldown is the last seek's duration plus 5000 ms, doubling to at most 30000 ms.
 func TestReconcileCatchUp(t *testing.T) {
 	in := func(drift int64, took *int64) ReconcileIn {
 		return ReconcileIn{
@@ -141,7 +141,8 @@ func TestReconcileCatchUp(t *testing.T) {
 		want int64
 	}{
 		{nil, 100250}, {new(int64(0)), 100250}, {new(int64(1003)), 101253}, {new(int64(1004)), 101255},
-		{new(int64(2000)), 102500}, {new(int64(8000)), 110000}, {new(int64(9000)), 110000},
+		{new(int64(2000)), 102500}, {new(int64(8000)), 110000}, {new(int64(13000)), 116250},
+		{new(int64(20000)), 125000}, {new(int64(40000)), 145000},
 	} {
 		got := Reconcile(in(-5000, c.took))
 		if seekTo(got) != c.want || !got.CatchingUp || got.CatchUps != 1 || len(got.Actions) != 2 {

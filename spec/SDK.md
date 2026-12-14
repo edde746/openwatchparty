@@ -125,7 +125,7 @@ These values are constants, not settings:
 |nudge|× 0.96 ahead, × 1.04 behind, until under 150 ms|§11|
 |seek threshold|2000 ms with rate control and 1000 ms without, or the adapter's seek accuracy when larger|§11|
 |held seek threshold|500 ms, or the adapter's seek accuracy when larger|§10, §11|
-|seek lead|t + max(250, t / 4) ms, at most 10000 ms, where t is the last seek's duration plus the last play's; 250 ms before any has finished|§11|
+|seek lead|t + a margin of t / 4 ms, at least 250 and at most 5000, where t is the last seek's duration plus the last play's; 250 ms before any has finished|§11|
 |seek cooldown|2000 ms; after 3 catch-ups in a row, s + 5000 ms, doubling with each further catch-up to at most s + 30000 ms|§11|
 |catch-up wait|at most 10000 ms|§11|
 |end margin|1000 ms|§11|
@@ -917,7 +917,7 @@ a      = the adapter's seek accuracy
 s      = the seek duration of §11.1, or 0 when null
 p      = the play duration of §11.1, or 0 when null
 t      = s + p                                        # from issuing the seek to the player running
-lead   = min(10000, t + max(250, floor(t / 4)))       # ms of relay time
+lead   = t + min(5000, max(250, floor(t / 4)))        # ms of relay time
 cooled = the SDK never seeked on this adapter, or issued its last seek ≥ cooldown ago, where
          cooldown = 2000 when catchUps < 3, else s + min(30000, 5000 × 2^(catchUps − 3))
 end    = adapter.durationMs − 1000 (at least 0) when the adapter knows a duration > 0, else none
@@ -985,7 +985,7 @@ Actions run in the order pause, setRate, seek, play, each queued as §11.1 says.
 
 A catch-up brings a running player that is too far from the room back to it. A seek takes time to land, a paused player takes time to start, and the room plays on meanwhile. So the catch-up seeks to where the room will be once the seek has landed and the player runs again, `lead` ms of relay time from now, and pauses the player there:
 
-- The lead is the last seek's duration plus the last play's, with a margin of a quarter of their sum, at least 250 ms. With no duration known yet, it is 250 ms.
+- The lead is the last seek's duration plus the last play's, with a margin of a quarter of their sum, at least 250 ms and at most 5000 ms. With no duration known yet, it is 250 ms. Only the margin is capped: however long a steady seek takes, the forecast covers it.
 - A player that lands ahead waits paused, with the room's rate applied. The play timer issues `play` the play duration before the room reaches it, so that the player starts as the room arrives. It doesn't seek back.
 - A player that lands behind gets another catch-up when it is still past the seek threshold and cooled. That one leads by the durations that just made it late.
 - A landing at the end margin has nothing to wait for, so the player plays from there at once.
