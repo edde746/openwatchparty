@@ -195,8 +195,10 @@ StepResult reconcileStep({
   var target = room + offsetMs;
   if (target < 0) target = 0;
   var nudge = nudging && player.canSetRate;
+  // Both within the end margin: no seek, and a paused player stays paused only at its file's actual end.
   if (end != null && target >= end && player.positionMs >= end) {
     setRate(rate);
+    if (player.paused && player.positionMs < player.durationMs!) actions.add(const PlayAction());
     return StepResult(actions, false, null);
   }
   final drift = player.positionMs - target;

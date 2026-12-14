@@ -121,8 +121,10 @@ func reconcile(_ input: StepInput) -> StepOutput {
     )
     let target = max(0, room + input.offsetMs)
     var nudging = input.nudging && input.canSetRate
-    if let end, target >= end && input.playerPositionMs >= end {
+    // Both within the end margin: no seek, and a paused player stays paused only at its file's actual end.
+    if let end, let duration = input.playerDurationMs, target >= end && input.playerPositionMs >= end {
         setRate(input.rate)
+        if input.paused && input.playerPositionMs < duration { actions.append(.play) }
         return StepOutput(actions: actions, nudging: false, playInMs: nil)
     }
     let drift = input.playerPositionMs - target

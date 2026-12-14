@@ -246,8 +246,12 @@ func Reconcile(in ReconcileIn) ReconcileOut {
 
 	target := max(0, Position(r, in.DurationMs, in.ServerNowMs)+in.OffsetMs)
 	nudging := in.Nudging && p.CanSetRate
+	// Both within the end margin: no seek, and a paused player stays paused only at its file's actual end.
 	if hasEnd && target >= endLimit && p.PositionMs >= endLimit {
 		setRate(rate)
+		if p.Paused && p.PositionMs < *p.DurationMs {
+			out.Actions = append(out.Actions, Action{Do: "play"})
+		}
 		return out
 	}
 	drift := p.PositionMs - target

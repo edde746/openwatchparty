@@ -436,6 +436,28 @@ func reconcileTable() Table {
 		in.Player.PositionMs = dur - 5500
 		in.Player.Paused = true
 	})
+	add("end: a paused player at its file's end stays paused", func(in *ReconcileIn) {
+		in.Room.PositionMs = dur - 12000
+		in.Player.DurationMs = new(int64(dur - 5000))
+		in.Player.PositionMs = dur - 5000
+		in.Player.Paused = true
+	})
+	add("end: a paused player in the last second plays as the room resumes", func(in *ReconcileIn) {
+		in.Room.PositionMs = 59100
+		in.DurationMs = 60000
+		in.ServerNowMs = at
+		in.Player.DurationMs = new(int64(60000))
+		in.Player.PositionMs = 59000
+		in.Player.Paused = true
+	})
+	add("end: a paused 800 ms clip plays from 0", func(in *ReconcileIn) {
+		in.Room.PositionMs = 0
+		in.DurationMs = 800
+		in.ServerNowMs = at + 100
+		in.Player.DurationMs = new(int64(800))
+		in.Player.PositionMs = 0
+		in.Player.Paused = true
+	})
 	add("end: exactly at end - 1000", func(in *ReconcileIn) {
 		in.Room.PositionMs = dur - 16000
 		in.Player.DurationMs = new(int64(dur - 5000))

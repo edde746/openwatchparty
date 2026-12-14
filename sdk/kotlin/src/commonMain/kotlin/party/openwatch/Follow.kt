@@ -122,8 +122,10 @@ internal fun reconcile(input: StepInput): StepOutput {
     val room = roomPosition(input.phase, input.positionMs, input.atMs, input.rate, input.durationMs, input.nowMs)
     val target = maxOf(0L, room + input.offsetMs)
     var nudging = input.nudging && input.canSetRate
+    // Both within the end margin: no seek, and a paused player stays paused only at its file's actual end.
     if (end != null && target >= end && input.playerPositionMs >= end) {
         setRate(input.rate)
+        if (input.paused && input.playerPositionMs < input.playerDurationMs!!) actions += StepAction.Play
         return StepOutput(actions, nudging = false, playInMs = null)
     }
     val drift = input.playerPositionMs - target

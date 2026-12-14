@@ -939,8 +939,9 @@ if held:
 
 target   = max(0, P(now) + offsetMs)
 nudging  = nudging and the adapter can set rates
-if end exists and target ≥ end and position ≥ end:    # both at the local file's end
+if end exists and target ≥ end and position ≥ end:    # both within the local file's end margin
     setRate(rate) if it can set rates and |applied − rate| > 0.001
+    play                         if the adapter is paused and position < adapter.durationMs
     nudging = false; catchingUp = false; catchUps = 0; stop.
 
 drift = position − target
@@ -980,6 +981,10 @@ play                         if the adapter is paused
 Here `P(t)` is the room position of §8 at relay time `t`, `durationMs` is the media's, and `rate` is the room's. Each product and quotient is its own double, as §2 requires. A `setRate` action's rate is rounded to 6 decimals, and the applied rate becomes that rounded value.
 
 Actions run in the order pause, setRate, seek, play, each queued as §11.1 says. Issuing a seek records its time, for `cooled`. From then until it finishes, the seek counts as in flight for §10.2. Step seeks never go past the end margin.
+
+#### The end margin
+
+The end margin keeps seeks off the last second of the local file, which a shorter file than the room's would otherwise reach and loop on. It applies to seeks only. When both the target and the player are within it, the step neither seeks nor corrects drift, and a paused player is started unless it is at its file's actual end, `position ≥ adapter.durationMs`. So a clip shorter than the margin plays, and so does a player paused in its last second when the room resumes.
 
 #### Catch-up
 

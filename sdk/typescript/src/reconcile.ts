@@ -129,8 +129,10 @@ export function reconcile(input: StepInput): StepResult {
   const end = endLimit(player.durationMs);
   const target = Math.max(0, roomPosition(room, input.durationMs, input.serverNowMs) + input.offsetMs);
   let nudging = input.nudging && player.canSetRate;
+  // Both within the end margin: no seek, and a paused player stays paused only at its file's actual end.
   if (end !== null && target >= end && player.positionMs >= end) {
     setRate(rate);
+    if (player.paused && player.positionMs < player.durationMs!) out.actions.push({ do: "play" });
     return out;
   }
   const drift = player.positionMs - target;
