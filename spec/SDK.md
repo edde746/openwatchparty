@@ -253,6 +253,8 @@ The SDK ignores a `pong` whose `id` is unknown or already answered. The first `p
 
 The round trip is `rtt = now − sentAt`. The SDK ignores the pong when `rtt` is below 0 or above 1000, and keeps a round trip of exactly 1000. Otherwise the pong gives a sample with `offset = serverTime − (sentAt + rtt / 2)`.
 
+A connection whose pongs all take longer never yields a sample, though it isn't silent. §7.1 bounds how long a member connection may go without one.
+
 ### The window
 
 The samples go into a window. Before adding a sample, the SDK checks for a clock step. When the window isn't empty and `|offset − best.offset| > (rtt + best.rtt) / 2 + 100`, it clears the window first. A difference exactly at the limit keeps the window, and an ignored pong never steps.
@@ -296,6 +298,8 @@ This section covers the party's connections, how `create` and `join` start a ses
 A connection must open within the connect timeout of §2, or the attempt has failed. A `joined`, or an `error` with a matching `re`, must answer within the connect timeout after the SDK sends its request. While the SDK waits, it ignores other `error`s. A connection that closes early has failed. For `resume`, the timeout covers the `joined` plus a first clock sample, as §14 says.
 
 When a `create` or `join` fails in one of these ways, the call fails with `unreachable`. A failed reconnect attempt is retried, as §14 describes.
+
+After `create` or `join`, the party is a member from the `joined` on, but it can follow the room only once it knows relay time. So that connection must also yield an accepted clock sample (§5) within the same connect timeout of sending `create` or `join`. When it hasn't, the SDK closes it with status 1000 and treats that as a drop with no status, which §14 resumes. A connection that won the race of §6 already has a sample. The timeout is the one a resume attempt already allows for its first sample, so a connection that can't give one in time is treated alike on both paths.
 
 The SDK ignores unknown message `type`s and unknown members.
 
@@ -1105,6 +1109,8 @@ The member connection closing or failing is a drop. Every close status other tha
 After `closed` and after `leave()`, the SDK has closed the link itself, so it sees no drop. Status 4000 ends the party as `replaced`, a reason of §7.4.
 
 When no message has arrived for 15 s, the SDK closes the connection with status 1000 and treats it as a drop with no status. Every received message, `pong` included, re-arms this timer.
+
+The SDK does the same when the connection of `create` or `join` has no accepted clock sample within the connect timeout of sending it, as §7.1 says. Each resume attempt then needs a sample within its own connect timeout, so a relay whose round trips stay above 1000 ms ends the party as `lost` when the resume window passes.
 
 ### Attempts
 

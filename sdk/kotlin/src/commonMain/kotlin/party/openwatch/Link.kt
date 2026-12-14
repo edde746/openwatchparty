@@ -68,6 +68,14 @@ internal class Link(
     /** Relay time now; null before the first clock sample. */
     fun relayNow(): Long? = sync.relayTime(clock.nowMs())
 
+    /**
+     * Ends the connection as silence does, [onClosed] getting null, when its clock has no sample [withinMs] from now
+     * (SDK.md §7.1).
+     */
+    fun requireSample(withinMs: Long) {
+        jobs += scope.after(withinMs) { if (!ended && sync.best == null) end(null) }
+    }
+
     /** Closes the connection; [onClosed] isn't called. */
     fun close(code: Int = 1000) {
         if (ended) return

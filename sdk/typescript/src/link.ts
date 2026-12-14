@@ -30,6 +30,7 @@ export class Link {
   #done = false;
   #pingTimer: TimerHandle | undefined;
   #silenceTimer: TimerHandle | undefined;
+  #sampleTimer: TimerHandle | undefined;
   #open!: () => void;
   #fail!: (e: PartyError) => void;
 
@@ -83,6 +84,16 @@ export class Link {
     return true;
   }
 
+  /**
+   * Closes the link with 1000 and calls `onClose(null)`, as silence does, when the clock has no sample `withinMs` from
+   * now (SDK.md §7.1).
+   */
+  requireSample(withinMs: number): void {
+    this.#sampleTimer = later(() => {
+      if (this.clock.best === null) this.#finish(null);
+    }, withinMs);
+  }
+
   /** Closes the socket without calling `onClose`. */
   close(code = 1000): void {
     if (this.#done) return;
@@ -98,6 +109,7 @@ export class Link {
     this.#done = true;
     clearTimeout(this.#pingTimer);
     clearTimeout(this.#silenceTimer);
+    clearTimeout(this.#sampleTimer);
     this.#fail(new PartyError("unreachable", `could not connect to ${this.url}`));
   }
 

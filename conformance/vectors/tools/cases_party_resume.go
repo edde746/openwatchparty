@@ -270,6 +270,27 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §5, §7.1, §14: with every round trip at 1100 ms, each pong is ignored but re-arms the silence timer, so the
+	// party is connected without relay time. 10000 ms after sending create, still without an accepted sample, the SDK
+	// closes the connection with 1000 and treats it as a drop; with pongs back at once, attempt 1 resumes 250 ms later.
+	{
+		s := setup()
+		s.Random = []float64{0}
+		tr := newTrace("a member connection without an accepted clock sample 10 s after sending create closes with 1000 and resumes", s)
+		tr.do(rsRtt(1100), out{})
+		room := tr.rsCreated()
+		tr.do(advance(9999), out{})
+		tr.do(advance(1), out{Net: objs(closed(1000)), State: state("connection", "reconnecting")})
+		tr.do(rsRtt(0), out{})
+		tr.rsAttempt(250, trURL)
+		room.Rev = 2
+		tr.do(recv(joinedMsg("ann", room, nil, tr.relayNow())), out{
+			Send:  objs(rsStatus(0, "idle", nil, 0, 0)),
+			State: state("connection", "connected", "room", 2),
+		})
+		add(tr)
+	}
+
 	// SDK.md §7.4, §14: close status 4000 ends the party as replaced, with no attempt and no draw.
 	{
 		tr := newTrace("close status 4000 ends the party as replaced and never resumes", setup())

@@ -854,8 +854,13 @@ export class WatchParty<T = unknown> {
         if (error !== null) settle(error);
       }
     };
-    if (!link.send(msg)) settle(new PartyError("unreachable", `the connection to ${link.url} is closed`));
-    else if (signal.aborted) cancel();
+    if (!link.send(msg)) {
+      settle(new PartyError("unreachable", `the connection to ${link.url} is closed`));
+      return promise;
+    }
+    // A member follows the room only with relay time: the link of create or join needs a sample in time (SDK.md §7.1).
+    if (re !== "resume") link.requireSample(CONNECT_TIMEOUT_MS);
+    if (signal.aborted) cancel();
     else signal.addEventListener("abort", cancel, { once: true });
     return promise;
   }

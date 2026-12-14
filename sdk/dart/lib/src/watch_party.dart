@@ -404,6 +404,8 @@ final class WatchParty<T> {
     };
     attempt.answering(conn);
     conn.send(message);
+    // A member follows the room only with relay time: this connection needs a sample in time (SDK.md §7.1).
+    conn.requireSample(_connectTimeout);
     unawaited(answer.future.then((reply) {
       if (!attempt.isCancelled) return;
       if (reply.map['type'] == 'joined') conn.send(const {'type': 'leave'});

@@ -74,6 +74,16 @@ final class RelayConnection {
     }
   }
 
+  /// Closes the connection and reports a drop without a status, as silence does, when the clock has no sample [within]
+  /// from now (SDK.md §7.1).
+  void requireSample(Duration within) {
+    _timers.add(Timer(within, () {
+      if (_closed || clock.best != null) return;
+      close();
+      onDrop?.call(null);
+    }));
+  }
+
   /// Closes the socket with [code]; [onDrop] isn't called.
   void close([int code = 1000]) {
     if (_closed) return;

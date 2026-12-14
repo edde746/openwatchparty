@@ -511,6 +511,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         self.link = link
         startSent = true
         defer { if myGeneration == generation { startSent = false } }
+        // A member follows the room only with relay time: this link needs a sample in time (SDK.md §7.1).
+        link.requireSample(within: Owp.connectTimeoutMs)
         do {
             try await admit(link, text, type, needClock: nil) { [self] joined in
                 if myGeneration != generation {

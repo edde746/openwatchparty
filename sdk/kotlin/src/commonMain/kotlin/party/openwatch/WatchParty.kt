@@ -491,6 +491,8 @@ public class WatchParty<T> internal constructor(
         this.link = link
         startSent = true
         var code = ""
+        // A member follows the room only with relay time: this link needs a sample in time (SDK.md §7.1).
+        link.requireSample(Owp.CONNECT_TIMEOUT_MS)
         try {
             admit(link, text, type, needClock = null) { joined ->
                 code = joined.code
