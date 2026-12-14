@@ -1020,8 +1020,10 @@ Three things release an adapter: `detachPlayer`, `attachPlayer` with another ada
 
 - The adapter's commands that haven't started are dropped.
 - A command already running finishes on its lane, and its outcome is ignored.
-- If the SDK was nudging, one `setRate` of the room rate, captured at that moment, is queued on the released lane. It runs, also after `close()`.
+- If the last `setRate` that started on the adapter was a step's nudge, one `setRate` of the room rate, captured at that moment, is queued on the released lane. It runs, also after `close()`.
 - Nothing else reaches that adapter.
+
+The restore follows what the adapter last started, not the step's nudging state: unbinding, by `choose`, a pending `setMedia` or a hold that turns the condition of §10.2 false, doesn't end the nudge on the player, and a `setRate` of another rate that a release drops before it starts doesn't either.
 
 `detachPlayer` and `close()` return a completion, whose type §16.8 gives per language. It settles, never failing, once no released adapter has a command running or queued, and at once when none has. An adapter command must finish or throw, and until it does, the completion waits. An app awaits the completion before disposing a player.
 

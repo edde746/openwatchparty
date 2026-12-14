@@ -160,6 +160,9 @@ public class WatchParty<T> internal constructor(
     /** The rate last set successfully on the bound adapter, or null when unknown (SDK.md §10.2). */
     private var appliedRate: Double? = null
     private var nudging = false
+
+    /** The last setRate started on the attached adapter was a nudge, so its release restores the rate (SDK.md §11.2). */
+    private var nudged = false
     private var lastSeekAtMs: Long? = null
     /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
     private var seekTookMs: Long? = null
@@ -892,8 +895,8 @@ public class WatchParty<T> internal constructor(
      * Without [player], this releases the attached adapter. With [player], it does so only when [player] is the one
      * attached. Otherwise nothing changes.
      *
-     * A released adapter's commands that haven't started are dropped. If the SDK was nudging the adapter, the adapter
-     * gets the room's rate back once (SDK.md §11.2).
+     * A released adapter's commands that haven't started are dropped. If the last setRate that started on the adapter
+     * was the SDK's nudge, the adapter gets the room's rate back once (SDK.md §11.2).
      *
      * @return a job that completes once no released adapter has a command queued or running, or at once when none
      *   has. It never fails. Join it before disposing of the player.
@@ -953,11 +956,13 @@ public class WatchParty<T> internal constructor(
 
     /**
      * Queues a setRate on the bound [player]. While its binding holds, the rate becomes the applied rate when the call
-     * returns, and the applied rate is unknown when it throws (SDK.md §10.2).
+     * returns, and the applied rate is unknown when it throws (SDK.md §10.2). Whether it is a [nudge] counts once it
+     * starts (SDK.md §11.2).
      */
-    private fun applyRate(player: PlayerAdapter, rate: Double) {
+    private fun applyRate(player: PlayerAdapter, rate: Double, nudge: Boolean = false) {
         val issued = binding
         command(player) {
+            if (adapter === player) nudged = nudge
             try {
                 setRate(rate)
             } catch (e: Throwable) {
@@ -984,16 +989,18 @@ public class WatchParty<T> internal constructor(
     }
 
     /**
-     * Releases the attached adapter (SDK.md §11.2): its commands that haven't started are dropped, and while nudging it
-     * gets the room's rate back once, as the rate is now. Its lane runs out on its own; nothing else reaches it.
+     * Releases the attached adapter (SDK.md §11.2): its commands that haven't started are dropped, and when the last
+     * setRate that started on it was a nudge it gets the room's rate back once, as the rate is now. Its lane runs out on
+     * its own; nothing else reaches it.
      */
     private fun release() {
         val player = adapter ?: return
         lane(player)?.queue?.removeAll { !it.restore }
-        if (nudging) {
+        if (nudged && player.canSetRate) {
             val rate = room?.rate ?: 1.0
             command(player, restore = true) { setRate(rate) }
         }
+        nudged = false
         unbind()
         adapter = null
         attachedRef = null
@@ -1155,7 +1162,8 @@ public class WatchParty<T> internal constructor(
         for (action in out.actions) {
             when (action) {
                 StepAction.Pause -> command(player) { pause() }
-                is StepAction.SetRate -> applyRate(player, action.rate)
+                // A nudging step's setRate is the nudge rate (SDK.md §11.2).
+                is StepAction.SetRate -> applyRate(player, action.rate, out.nudging)
                 is StepAction.Seek -> seekCommand(player, action.positionMs)
                 StepAction.Play -> {
                     val issued = binding

@@ -180,6 +180,8 @@ export class WatchParty<T = unknown> {
   /** The rate last set successfully on the bound adapter, or null when unknown (SDK.md §10.2). */
   #appliedRate: number | null = null;
   #nudging = false;
+  /** The last setRate started on the attached adapter was a nudge, so its release restores the rate (SDK.md §11.2). */
+  #nudged = false;
   #lastSeekAt: number | null = null;
   /** How long the last SDK seek on this adapter took (SDK.md §11.1). */
   #seekTookMs: number | null = null;
@@ -1278,11 +1280,13 @@ export class WatchParty<T = unknown> {
 
   /**
    * Queues a setRate on the bound adapter. While its binding holds, the rate becomes the applied rate when the call
-   * returns, and the applied rate is unknown when it throws (SDK.md §10.2).
+   * returns, and the applied rate is unknown when it throws (SDK.md §10.2). Whether it is a nudge counts once it starts
+   * (SDK.md §11.2).
    */
-  #applyRate(adapter: PlayerAdapter, rate: number): void {
+  #applyRate(adapter: PlayerAdapter, rate: number, nudge = false): void {
     const binding = this.#binding;
     this.#enqueue(adapter, async (a) => {
+      if (a === this.#adapter) this.#nudged = nudge;
       try {
         await a.setRate?.(rate);
       } catch (e) {
@@ -1335,14 +1339,15 @@ export class WatchParty<T = unknown> {
   #releaseAdapter(): void {
     const adapter = this.#adapter;
     if (adapter === null) return;
-    const nudging = this.#nudging;
+    const nudged = this.#nudged;
+    this.#nudged = false;
     this.#unbind();
     this.#adapter = null;
     this.#adapterRef = undefined;
     this.#stepWanted = false;
     this.#dropQueued(adapter);
     const rate = this.#room?.rate;
-    if (nudging && rate !== undefined && typeof adapter.setRate === "function") {
+    if (nudged && rate !== undefined && typeof adapter.setRate === "function") {
       this.#enqueue(adapter, (a) => a.setRate?.(rate), "restore");
     }
   }
@@ -1463,7 +1468,8 @@ export class WatchParty<T = unknown> {
           this.#enqueue(adapter, (a) => a.pause());
           break;
         case "setRate":
-          this.#applyRate(adapter, action.rate);
+          // A nudging step's setRate is the nudge rate (SDK.md §11.2).
+          this.#applyRate(adapter, action.rate, out.nudging);
           break;
         case "seek":
           this.#seek(adapter, action.positionMs);

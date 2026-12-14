@@ -180,6 +180,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// The rate last set successfully on the bound adapter, or nil when unknown (SDK.md §10.2).
     private var appliedRate: Double?
     private var nudging = false
+    /// The last setRate started on the attached adapter was a nudge, so its release restores the rate (SDK.md §11.2).
+    private var nudged = false
     private var lastSeekAtMs: Int64?
     /// How long the last SDK seek on this adapter took (SDK.md §11.1).
     private var seekTookMs: Int64?
@@ -897,8 +899,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// Without `player`, the call releases the attached adapter. With `player`, it does so only when `player` is the
     /// one attached. Otherwise nothing changes.
     ///
-    /// The party drops a released adapter's commands that haven't started. If the SDK was nudging the adapter, the
-    /// adapter gets the room's rate back once (SDK.md §11.2).
+    /// The party drops a released adapter's commands that haven't started. If the last setRate that started on the
+    /// adapter was the SDK's nudge, the adapter gets the room's rate back once (SDK.md §11.2).
     ///
     /// - Returns: A task that completes once no released adapter has a command queued or running. Await it before
     ///   disposing of the player.
@@ -952,10 +954,12 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     }
 
     /// Queues a setRate on the bound `player`. While its binding holds, the rate becomes the applied rate when the call
-    /// returns, and the applied rate is unknown when it throws (SDK.md §10.2).
-    private func applyRate(_ player: any PlayerAdapter, _ rate: Double) {
+    /// returns, and the applied rate is unknown when it throws (SDK.md §10.2). Whether it is a `nudge` counts once it
+    /// starts (SDK.md §11.2).
+    private func applyRate(_ player: any PlayerAdapter, _ rate: Double, nudge: Bool = false) {
         let issued = binding
         command(player) { [self] in
+            if adapter === player { nudged = nudge }
             do {
                 try await $0.setRate(rate)
             } catch {
@@ -981,15 +985,17 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         catchUps = 0
     }
 
-    /// Releases the attached adapter (SDK.md §11.2): its commands that haven't started are dropped, and while nudging
-    /// it gets the room's rate back once, as the rate is now. Its lane runs out on its own; nothing else reaches it.
+    /// Releases the attached adapter (SDK.md §11.2): its commands that haven't started are dropped, and when the last
+    /// setRate that started on it was a nudge it gets the room's rate back once, as the rate is now. Its lane runs out
+    /// on its own; nothing else reaches it.
     private func release() {
         guard let player = adapter else { return }
         lane(player)?.queue.removeAll { !$0.restore }
-        if nudging {
+        if nudged && player.canSetRate {
             let rate = room?.rate ?? 1
             command(player, restore: true) { try await $0.setRate(rate) }
         }
+        nudged = false
         unbind()
         adapter = nil
         attachedRef = nil
@@ -1124,7 +1130,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             case .pause:
                 command(player) { try await $0.pause() }
             case .setRate(let rate):
-                applyRate(player, rate)
+                // A nudging step's setRate is the nudge rate (SDK.md §11.2).
+                applyRate(player, rate, nudge: out.nudging)
             case .seek(let positionMs):
                 seekCommand(player, positionMs)
             case .play:

@@ -275,8 +275,9 @@ func partyFollowTraces() []Case {
 	}
 
 	// SDK.md §10.2 rule 5, §11.2: attaching another adapter drops the old one's queued seek, which never started, so
-	// no seek is in flight: the new adapter binds in place and is ready; the old one's running setRate finishes and
-	// nothing else reaches it (no nudge, so no restore).
+	// no seek is in flight: the new adapter binds in place and is ready. The old one's queued setRate of the room's
+	// rate is dropped with it, so the nudge at 0.96 is still the last setRate that started on p1: after the running
+	// pause, the release's restore sets 1, and nothing else reaches p1.
 	{
 		tr := newTrace("a seek dropped by a release never ran: the next adapter is ready", setup())
 		followSeekBehindPause(tr)
@@ -285,7 +286,7 @@ func partyFollowTraces() []Case {
 			Command: objs(cmd("p2", "setRate", "rate", 1)),
 			State:   state("player", "ready"),
 		})
-		tr.do(finish("p1"), out{})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "setRate", "rate", 1))})
 		tr.do(advance(250), out{Send: objs(tr.status(2, "ready", m500))})
 		add(tr)
 	}
@@ -575,6 +576,24 @@ func partyFollowTraces() []Case {
 		tr.do(call("close", "id", "x1"), out{})
 		tr.do(finish("p1"), out{Command: objs(cmd("p1", "setRate", "rate", 1)), Done: objs(done("x1"))})
 		tr.do(advance(5000), out{})
+		add(tr)
+	}
+
+	// SDK.md §10.2, §11.2: choose unbinds the nudged p1 without a setRate, so p1 still plays at 0.96. Unbinding
+	// doesn't end the nudge's restore: detachPlayer then queues one setRate of the room's rate.
+	{
+		tr := newTrace("an unbind between a nudge and the release keeps the release's rate restore", setup())
+		tr.guestFollowing("host", false)
+		followNudge(tr)
+		tr.do(call("choose", "id", "k1", "candidate", candidate("heat-b", "durationMs", heatMs+500)), out{
+			Done:  objs(done("k1", "value", true)),
+			State: state("choice", choice("heat-b", "heat-b"), "player", "loading"),
+		})
+		tr.do(call("detachPlayer", "id", "d1"), out{
+			Command: objs(cmd("p1", "setRate", "rate", 1)),
+			Done:    objs(done("d1")),
+			State:   state("player", "idle"),
+		})
 		add(tr)
 	}
 

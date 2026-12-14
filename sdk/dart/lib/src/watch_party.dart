@@ -142,6 +142,9 @@ final class WatchParty<T> {
   /// The rate last set successfully on the bound adapter, or null when unknown (SDK.md §10.2).
   double? _appliedRate;
   var _nudging = false;
+
+  /// The last setRate started on the attached adapter was a nudge, so its release restores the rate (SDK.md §11.2).
+  var _nudged = false;
   int? _lastSeekAt;
 
   /// How long the last SDK seek on this adapter took (SDK.md §11.1).
@@ -1010,10 +1013,12 @@ final class WatchParty<T> {
   }
 
   /// Queues a setRate on [lane]'s bound adapter. While its binding holds, the rate becomes the applied rate when the
-  /// call returns, and the applied rate is unknown when it throws (SDK.md §10.2).
-  void _applyRate(_Lane lane, double rate) {
+  /// call returns, and the applied rate is unknown when it throws (SDK.md §10.2). Whether it is a [nudge] counts once
+  /// it starts (SDK.md §11.2).
+  void _applyRate(_Lane lane, double rate, {bool nudge = false}) {
     final binding = _binding;
     _command(lane, (p) async {
+      if (identical(_attached?.lane, lane)) _nudged = nudge;
       try {
         await p.setRate(rate);
       } on Object {
@@ -1055,12 +1060,14 @@ final class WatchParty<T> {
     if (lane != null) _command(lane, (p) => p.pause());
   }
 
-  /// The SDK leaves [lane]'s adapter (SDK.md §11.2): its commands that haven't started are dropped, and one the SDK
-  /// was nudging gets the room's rate as it is now, once. That command runs even after [close].
+  /// The SDK leaves [lane]'s adapter (SDK.md §11.2): its commands that haven't started are dropped, and one whose last
+  /// started setRate was a nudge gets the room's rate as it is now, once. That command runs even after [close].
   void _release(_Lane lane) {
     _dropWaiting(lane);
+    final nudged = _nudged;
+    _nudged = false;
     final room = _room;
-    if (_bound && _nudging && room != null && lane.adapter.canSetRate) {
+    if (nudged && room != null && lane.adapter.canSetRate) {
       final rate = room.rate;
       _command(lane, (p) => p.setRate(rate), keep: true);
     }
@@ -1207,7 +1214,8 @@ final class WatchParty<T> {
         case PlayAction():
           _command(lane, (p) => _play(p, binding));
         case SetRateAction(:final rate):
-          _applyRate(lane, rate);
+          // A nudging step's setRate is the nudge rate (SDK.md §11.2).
+          _applyRate(lane, rate, nudge: result.nudging);
         case SeekAction(:final positionMs):
           _seekCommand(lane, positionMs);
       }
