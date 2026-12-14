@@ -939,6 +939,7 @@ cooled = the SDK never seeked on this adapter, or issued its last seek ≥ coold
          cooldown = 2000 when catchUps < 3, else s + min(30000, 5000 × 2^(catchUps − 3))
 end    = adapter.durationMs − 1000 (at least 0) when the adapter knows a duration > 0, else none
 clamp(x) = max(0, x), and at most end when end exists
+needsRate(r) = the adapter can set rates and (the applied rate is unknown or |applied − r| > 0.001)
 anchor = positionMs + offsetMs                        # local position at atMs
 
 held = phase is paused or waiting
@@ -949,7 +950,7 @@ if phase is playing:
 if held:
     holdAt = clamp(anchor)
     pause                        if the adapter isn't paused
-    setRate(rate)                if it can set rates and |applied − rate| > 0.001
+    setRate(rate)                if needsRate(rate)
     seek(holdAt)                 if |position − holdAt| > max(500, a) and cooled
     nudging = false; catchingUp = false; catchUps = 0
     start the play timer for playIn when set; stop.
@@ -957,7 +958,7 @@ if held:
 target   = max(0, P(now) + offsetMs)
 nudging  = nudging and the adapter can set rates
 if end exists and target ≥ end and position ≥ end:    # both within the local file's end margin
-    setRate(rate) if it can set rates and |applied − rate| > 0.001
+    setRate(rate)                if needsRate(rate)
     play                         if the adapter is paused and position < adapter.durationMs
     nudging = false; catchingUp = false; catchUps = 0; stop.
 
@@ -965,7 +966,7 @@ drift = position − target
 if catchingUp and the adapter is paused and drift > 0 and position ≤ durationMs + offsetMs:
     wait = ceil(drift / rate) − p                     # the catch-up's wait, less the time to start
     if wait ≤ 10000:
-        setRate(rate) if it can set rates and |applied − rate| > 0.001
+        setRate(rate)            if needsRate(rate)
         nudging = false
         if wait > 0: start the play timer for wait; stop.
         play; catchingUp = false; stop.
@@ -984,14 +985,14 @@ if far and cooled:                                    # a catch-up
     landing = clamp(P(now + lead) + offsetMs)
     atEnd   = end exists and landing = end
     pause                        if the adapter isn't paused and not atEnd
-    setRate(rate)                if it can set rates and |applied − rate| > 0.001
+    setRate(rate)                if needsRate(rate)
     seek(landing)
     play                         if the adapter is paused and atEnd
     nudging = false; catchingUp = not atEnd; catchUps = catchUps + 1; stop.
 
 if not far and the adapter isn't paused: catchUps = 0
 want = nudging ? rate × (drift > 0 ? 0.96 : 1.04) : rate
-setRate(want)                if it can set rates and the applied rate is unknown or |applied − want| > 0.001
+setRate(want)                if needsRate(want)
 play                         if the adapter is paused
 ```
 
@@ -1012,7 +1013,7 @@ A catch-up brings a running player that is too far from the room back to it. A s
 - A player that lands behind gets another catch-up when it is still past the seek threshold and cooled. That one leads by the durations that just made it late.
 - A landing at the end margin has nothing to wait for, so the player plays from there at once.
 
-So a player whose seeks and starts take a steady time catches up in at most two seeks. The wait counts as a catch-up under way, so the player reports `loading`, never `buffering`, until its `play` is issued (§10.2).
+So for a player whose seeks and starts take a steady time, the first catch-up issued once both its seek and its play have been timed lands ahead and starts in step. With both timed already, that is the first catch-up. With neither, it can be the third: the first leads by 250 ms and lands behind, the second leads by the seek alone and lands ahead, and its `play`, timed for the first time, can leave it behind again. The wait counts as a catch-up under way, so the player reports `loading`, never `buffering`, until its `play` is issued (§10.2).
 
 Each step re-evaluates the wait. The wait ends with `play` once the room is within the play duration of the player. It ends without one when the room has reached the player, when the player isn't paused, when the room holds, and when the player is further ahead than `durationMs + offsetMs` or than 10000 ms of waiting. A catch-up also ends, and its count starts over, on binding and unbinding, on `setOffset` and on a local `seek` command. A step that then finds the player too far away seeks it again at once, as far as the cooldown allows.
 
