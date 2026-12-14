@@ -29,6 +29,10 @@
     },
     "rttMs": {
       "$ref": "common.schema.json#/$defs/nonNegInt"
+    },
+    "holdRev": {
+      "description": "SPEC.md §7.5: the holdRev of the snapshot that epoch comes from, absent when it has none.",
+      "$ref": "common.schema.json#/$defs/nonNegInt"
     }
   }
 }

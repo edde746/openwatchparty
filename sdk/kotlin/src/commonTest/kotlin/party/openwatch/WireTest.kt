@@ -95,7 +95,7 @@ class WireTest {
         assertEquals("""{"type":"pause","positionMs":1000000}""", Out.pause(maxOf(0L, 1_000_000L / 2 * 2)))
         assertEquals(
             """{"type":"status","epoch":3,"player":"ready","match":{"state":"mismatched","deltaMs":-604799999},"offsetMs":-604800000,"rttMs":20}""",
-            Out.status(StatusFields(3, PlayerState.READY, Match(MatchState.MISMATCHED, 1 - 604_800_000L), offset, 40 / 2)),
+            Out.status(StatusFields(3, null, PlayerState.READY, Match(MatchState.MISMATCHED, 1 - 604_800_000L), offset, 40 / 2)),
         )
         val media = Media(
             MediaKind.EPISODE, "Pilot", durationMs = 604_800_000, year = 2008, series = Series("Breaking Bad", year = 2008),
@@ -144,7 +144,7 @@ class WireTest {
             Out.join("K7MQ2X", "Ben", "Test/1.0", create = true),
             Out.resume("K7MQ2X", "p1", "secret"),
             Out.ping(1),
-            Out.status(StatusFields(1, PlayerState.READY, Match(MatchState.MATCHED, 0), 0, 20)),
+            Out.status(StatusFields(1, null, PlayerState.READY, Match(MatchState.MATCHED, 0), 0, 20)),
             Out.setMedia(media.toJson(), 0),
             Out.setMedia(parseMedia(media.toJson()).toJson(), 0),
             Out.pause(1000),

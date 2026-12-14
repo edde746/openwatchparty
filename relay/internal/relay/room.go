@@ -63,7 +63,9 @@ type participant struct {
 	offsetMs int64
 
 	statusEpoch   int64 // -1 until the first status
-	unavailable   bool  // the latest status reported match.state unavailable
+	statusHold    int64 // the latest status's holdRev, when hasStatusHold (SPEC.md §7.5)
+	hasStatusHold bool
+	unavailable   bool // the latest status reported match.state unavailable
 	rttMs         int64
 	hasRtt        bool
 	excludedUntil int64
@@ -121,6 +123,7 @@ type Room struct {
 	dirty           bool // a snapshot field changed since the last broadcast
 	rev             int64
 	epoch           int64
+	holdRev         int64 // the hold revision (SPEC.md §12.3); not persisted
 	phase           string
 	positionMs      int64
 	atMs            int64
@@ -246,8 +249,8 @@ func (r *Room) broadcast(msg []byte) {
 
 func (r *Room) snapshot() *snapshot {
 	s := &snapshot{
-		Rev: r.rev, Code: r.code, Epoch: r.epoch, Phase: r.phase, PositionMs: r.positionMs, AtMs: r.atMs,
-		Rate: r.rate, Control: r.control, Locked: r.locked,
+		Rev: r.rev, Code: r.code, Epoch: r.epoch, HoldRev: r.holdRev, Phase: r.phase, PositionMs: r.positionMs,
+		AtMs: r.atMs, Rate: r.rate, Control: r.control, Locked: r.locked,
 		WaitingOn:    make([]string, len(r.waitingOn)),
 		Participants: make([]participantView, len(r.participants)),
 	}
@@ -496,7 +499,7 @@ func (r *Room) seek(target int64, by string, now int64) {
 	r.lastSeekAt = now
 	r.act("seek", by)
 	if r.phase == phasePaused {
-		set(r, &r.positionMs, target)
+		r.holdAt(phasePaused, target)
 	} else {
 		r.enterWaiting(target, waitMs, now, false)
 	}
@@ -596,11 +599,16 @@ func (r *Room) counted(p *participant, now int64) bool {
 func (r *Room) notReady(now int64) []*participant {
 	var waiting []*participant
 	for _, p := range r.participants {
-		if r.counted(p, now) && !(p.statusEpoch == r.epoch && p.player == playerReady) {
+		if r.counted(p, now) && !r.ready(p) {
 			waiting = append(waiting, p)
 		}
 	}
 	return waiting
+}
+
+// ready is SPEC.md §12.3: a ready for this epoch, and for this hold when the status names one.
+func (r *Room) ready(p *participant) bool {
+	return p.statusEpoch == r.epoch && p.player == playerReady && (!p.hasStatusHold || p.statusHold == r.holdRev)
 }
 
 func (r *Room) setWaitingOn(w []*participant) {
@@ -616,6 +624,7 @@ func (r *Room) status(p *participant, cmd *command, now int64) {
 	}
 	set(r, &p.offsetMs, cmd.offsetMs)
 	p.statusEpoch = cmd.epoch
+	p.statusHold, p.hasStatusHold = cmd.holdRev, cmd.hasHold
 	p.unavailable = cmd.match != nil && cmd.match.State == matchUnavailable
 	if cmd.hasRtt {
 		p.rttMs, p.hasRtt = cmd.rttMs, true
@@ -670,8 +679,7 @@ func (r *Room) afterPeerEvent(now int64) {
 func (r *Room) enterWaiting(pos, timeoutMs, now int64, byStall bool) {
 	r.stopPlaying()
 	r.stallWait = byStall
-	set(r, &r.phase, phaseWaiting)
-	set(r, &r.positionMs, pos)
+	r.holdAt(phaseWaiting, pos)
 	r.setWaitingOn(r.notReady(now))
 	r.arm(&r.barrier, r.scaledMs(timeoutMs), r.barrierTimeout)
 	if len(r.waitingOn) == 0 {
@@ -715,9 +723,18 @@ func (r *Room) release(now int64) {
 func (r *Room) pauseAt(pos int64) {
 	r.stopPlaying()
 	r.stallWait = false
-	set(r, &r.phase, phasePaused)
-	set(r, &r.positionMs, pos)
+	r.holdAt(phasePaused, pos)
 	r.setWaitingOn(nil)
+}
+
+// holdAt sets the room to hold in phase at pos. A new hold point, entered from playing or idle or at another
+// position, increases holdRev (SPEC.md §12.3).
+func (r *Room) holdAt(phase string, pos int64) {
+	if (r.phase != phasePaused && r.phase != phaseWaiting) || r.positionMs != pos {
+		set(r, &r.holdRev, r.holdRev+1)
+	}
+	set(r, &r.phase, phase)
+	set(r, &r.positionMs, pos)
 }
 
 // stopPlaying cancels every timer that belongs to playing or waiting.

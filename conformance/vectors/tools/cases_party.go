@@ -205,6 +205,7 @@ type snap struct {
 	Rev          int64    `json:"rev"`
 	Code         string   `json:"code"`
 	Epoch        int64    `json:"epoch"`
+	HoldRev      *int64   `json:"holdRev,omitempty"` // nil as from a relay that predates it (SPEC.md §9.1)
 	Phase        string   `json:"phase"`
 	PositionMs   int64    `json:"positionMs"`
 	AtMs         int64    `json:"atMs"`
@@ -243,6 +244,20 @@ func (s snap) withMedia(media *Media) snap {
 		s.Media = media
 	}
 	return s
+}
+
+// holding is s with the hold revision h (SPEC.md §12.3).
+func (s snap) holding(h int64) snap {
+	s.HoldRev = &h
+	return s
+}
+
+// held is the status st as sent while following s: with s's holdRev, and without one when s has none (SDK.md §10.1).
+func (s snap) held(st obj) obj {
+	if s.HoldRev == nil {
+		return st
+	}
+	return append(slices.Clone(st), kv{"holdRev", *s.HoldRev})
 }
 
 // withPeer is s with participant i replaced by p; s itself is unchanged.
@@ -358,10 +373,10 @@ func (t *trace) guestJoined(typed string, room snap, media *Media) {
 	})
 	res := out{Done: objs(done("c1")), State: state("connection", "connected", "peerId", "ann", "room", room.Rev)}
 	if media == nil {
-		res.Send = objs(t.status(0, "idle", nil))
+		res.Send = objs(room.held(t.status(0, "idle", nil)))
 	} else {
 		res.Resolver = objs(o("resolve", media.Title))
-		res.Send = objs(t.status(room.Epoch, "loading", matchOf("searching")))
+		res.Send = objs(room.held(t.status(room.Epoch, "loading", matchOf("searching"))))
 		res.State = append(res.State, o("player", "loading", "match", matchOf("searching"))...)
 	}
 	t.do(recv(joinedMsg("ann", room, media, t.relayNow())), res)
@@ -381,7 +396,11 @@ func playingRoom(control string) snap {
 // for the 250 ms spacing after joined's and goes out with the values of that moment (§10.3). It ends at local 250
 // with p1 at 610250 playing, as the room. playThrows makes p1 refuse to play.
 func (t *trace) guestFollowing(control string, playThrows bool) snap {
-	room := playingRoom(control)
+	return t.guestFollowingIn(playingRoom(control), playThrows)
+}
+
+// guestFollowingIn is guestFollowing with the room a guest joins.
+func (t *trace) guestFollowingIn(room snap, playThrows bool) snap {
 	t.guestJoined(trCode, room, heat())
 	t.do(player("p1", "positionMs", 610_000, "paused", true, "durationMs", heatMs+500, "canSetRate", true,
 		"playThrows", playThrows), out{})
@@ -398,7 +417,7 @@ func (t *trace) guestFollowing(control string, playThrows bool) snap {
 	}
 	res.State = append(res.State, kv{"player", reported})
 	t.do(answer(candidate("heat-a", "durationMs", heatMs+500)), res)
-	t.do(advance(250), out{Send: objs(t.status(2, reported, matchOf("matched", 500)))})
+	t.do(advance(250), out{Send: objs(room.held(t.status(2, reported, matchOf("matched", 500))))})
 	return room
 }
 

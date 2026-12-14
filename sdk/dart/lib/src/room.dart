@@ -296,17 +296,25 @@ final class Room {
 /// for the relay.
 typedef RoomAction = ({String kind, String? by});
 
-/// Reads a `room` message: its snapshot, and its `action` when present. Throws [FormatException] when either breaks
-/// SDK.md §8: the action, when present, is an object with `kind` a non-empty string and `by` null or a peer ID. The
-/// `media` member isn't read here.
-({Room room, RoomAction? action}) parseRoomMessage(Map<String, Object?> json) {
+/// Reads a `room` message: its snapshot with its hold revision, and its `action` when present. Throws
+/// [FormatException] when either breaks SDK.md §8: the action, when present, is an object with `kind` a non-empty
+/// string and `by` null or a peer ID. The `media` member isn't read here.
+({Room room, int? holdRev, RoomAction? action}) parseRoomMessage(Map<String, Object?> json) {
   final room = Room.fromJson(json);
+  final holdRev = parseHoldRev(json);
   final action = JsonObject(json).optObject('action');
-  if (action == null) return (room: room, action: null);
+  if (action == null) return (room: room, holdRev: holdRev, action: null);
   final kind = action.string('kind');
   if (kind.isEmpty) throw const FormatException('action.kind is empty');
   final by = action.nullableString('by');
-  return (room: room, action: (kind: kind, by: by == null ? null : _peerId(by, 'action.by')));
+  return (room: room, holdRev: holdRev, action: (kind: kind, by: by == null ? null : _peerId(by, 'action.by')));
+}
+
+/// Reads a snapshot's hold revision, kept outside [Room]: absent is null, and anything but an int ≥ 0 throws
+/// [FormatException] (SDK.md §8).
+int? parseHoldRev(Map<String, Object?> json) {
+  final read = JsonObject(json);
+  return read.has('holdRev') ? _atLeast(read, 'holdRev', 0) : null;
 }
 
 bool _listEquals<T>(List<T> a, List<T> b) {

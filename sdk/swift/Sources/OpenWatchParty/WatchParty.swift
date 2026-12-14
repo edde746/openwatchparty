@@ -136,6 +136,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var room: Room?
 
     private var epoch: Int64 = 0
+    /// The hold revision of the last snapshot processed, nil when it had none (SDK.md §8).
+    private var holdRev: Int64?
     private var media: Media?
     /// The descriptor of this party's last `setMedia`, and the choice for it: the app's file (SDK.md §9.1).
     private var own: OwnMedia?
@@ -546,6 +548,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         link.onPong = {}
         link.onClosed = { [self] in linkClosed(link, $0) }
         room = joined.room
+        holdRev = joined.holdRev
         connection = .connected
         resumeWindow?.cancel()
         resumeWindow = nil
@@ -603,8 +606,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func handle(_ link: Link, _ message: In) {
         guard link === self.link, connection == .connected else { return }
         switch message {
-        case .room(let next, let action, let mediaJSON):
-            snapshot(next, action, mediaJSON)
+        case .room(let next, let holdRev, let action, let mediaJSON):
+            snapshot(next, holdRev, action, mediaJSON)
         case .error(let code, let message, let re):
             refused(PartyError(PartyError.Code(rawValue: code), message, re: re))
         case .closed(let reason):
@@ -618,7 +621,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// An accepted `room` (SDK.md §8). One of a new epoch must carry that epoch's media, else the party can't follow the
     /// room; in order, the snapshot replaces the old one and the new epoch starts, then come its events and a step, as
     /// for `joined`. A `media` member of the party's own epoch is ignored.
-    private func snapshot(_ next: Room, _ action: In.Action?, _ mediaJSON: JSON?) {
+    private func snapshot(_ next: Room, _ nextHoldRev: Int64?, _ action: In.Action?, _ mediaJSON: JSON?) {
         guard let previous = room, next.rev > previous.rev else { return }
         var newMedia: Media??
         if next.epoch != epoch {
@@ -630,6 +633,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
             newMedia = media
         }
         room = next
+        holdRev = nextHoldRev
         if let newMedia {
             // Only an epoch of this party's own `setMedia` answers the one in flight: a clear's has null media, another
             // host's their action. It is checked against the descriptor in flight before a waiting one goes out.
@@ -1264,12 +1268,12 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func statusFields() -> StatusFields {
         StatusFields(
             epoch: epoch, player: playerState, match: media != nil ? match : nil, offsetMs: offsetMs,
-            rttMs: link?.sync.best?.rttMs
+            rttMs: link?.sync.best?.rttMs, holdRev: holdRev
         )
     }
 
-    /// Sends `status` when it changed (or `force`), at most one per 250 ms except the first for a new epoch, which
-    /// goes out at once; never while reconnecting.
+    /// Sends `status` when it changed (or `force`), at most one per 250 ms except the first for a new epoch or hold
+    /// revision, which goes out at once; never while reconnecting.
     private func requestStatus(force: Bool = false) {
         guard connection == .connected else { return }
         let fields = statusFields()
@@ -1281,7 +1285,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         let changed = a != b
         if !changed && !force && !statusForced { return }
         let since = lastStatusAtMs.map { clock.nowMs() - $0 }
-        if let since, since < Owp.statusSpacingMs, last?.epoch == fields.epoch {
+        if let since, since < Owp.statusSpacingMs, last?.epoch == fields.epoch, last?.holdRev == fields.holdRev {
             if force { statusForced = true }
             if statusTimer == nil {
                 statusTimer = clock.after(Owp.statusSpacingMs - since) { [self] in
@@ -1723,6 +1727,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         place = nil
         room = nil
         epoch = 0
+        holdRev = nil
         media = nil
         own = nil
         ownEpoch = false

@@ -67,6 +67,7 @@ var scenarios = []scenario{
 	{"§12 Playback state machine", "barrier_timeout", needNothing, scBarrierTimeout},
 	{"§12 Playback state machine", "setmedia_timeout", needNothing, scSetMediaTimeout},
 	{"§12 Playback state machine", "stall", needNothing, scStall},
+	{"§12 Playback state machine", "hold_rev", needNothing, scHoldRev},
 	{"§12 Playback state machine", "seek_coalesce", needNothing, scSeekCoalesce},
 	{"§12 Playback state machine", "seek_held_control", needNothing, scSeekHeldControl},
 	{"§12 Playback state machine", "nobody_in_player", needNothing, scNobodyInPlayer},

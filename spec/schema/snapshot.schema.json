@@ -27,6 +27,10 @@
     "epoch": {
       "$ref": "common.schema.json#/$defs/nonNegInt"
     },
+    "holdRev": {
+      "description": "SPEC.md §12.3: the hold revision. A relay that predates it omits it.",
+      "$ref": "common.schema.json#/$defs/nonNegInt"
+    },
     "phase": {
       "enum": [
         "idle",

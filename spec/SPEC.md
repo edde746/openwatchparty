@@ -493,6 +493,7 @@ At once, the relay answers the sender with the `pong` of §8.4. It carries the s
 |`match.deltaMs`?|int|own file's duration − `durationMs` of the media, positive when the own file is longer|
 |`offsetMs`|int|−604800000 ≤ offsetMs ≤ 604800000 (± 7 days, §13.1): the local offset this participant plays with, of either sign, as §16.4 defines it|
 |`rttMs`?|int|≥ 0: the client's current best round trip to the relay, as §16.2 defines it|
+|`holdRev`?|int|≥ 0: the `holdRev` of the snapshot that `epoch` comes from, absent when that snapshot has none|
 
 #### `player` values
 
@@ -516,11 +517,11 @@ At once, the relay answers the sender with the `pong` of §8.4. It carries the s
 
 #### Effect
 
-The relay stores `player`, `match` and `offsetMs`, and it stores `epoch` as the participant's *status epoch*. It stores `rttMs` when present, and otherwise keeps the last one. The peer-event rules of §12.5 then run, and stall handling follows §12.9.
+The relay stores `player`, `match` and `offsetMs`. It stores `epoch` as the participant's *status epoch*, and `holdRev`, or its absence, as the participant's *status hold*. It stores `rttMs` when present, and otherwise keeps the last one. The peer-event rules of §12.5 then run, and stall handling follows §12.9.
 
 A participant has *reported unavailable for the current epoch* when its latest status has an `epoch` equal to the room's and a `match.state` of `unavailable`.
 
-The relay sends a snapshot when any snapshot field changed. That field can be this participant's `player`, `match` or `offsetMs`, or a room field that §12.5 changed. A status that changes only `epoch` or `rttMs` sends nothing.
+The relay sends a snapshot when any snapshot field changed. That field can be this participant's `player`, `match` or `offsetMs`, or a room field that §12.5 changed. A status that changes only `epoch`, `holdRev` or `rttMs` sends nothing.
 
 ### 7.6 `play`
 
@@ -786,13 +787,14 @@ The snapshot has two schemas: `snapshot.schema.json` for the fields as they appe
 }
 ```
 
-Every field below is always present. A `room` message adds `action` and `media`, as §8.2 shows.
+Every field below is always present. A `room` message adds `action` and `media`, as §8.2 shows. A relay that predates `holdRev` omits it, as §4 allows.
 
 |field|type|rule|
 |---|---|---|
 |`rev`|int|≥ 1, as §9.2 describes|
 |`code`|string|the room code, upper case|
 |`epoch`|int|≥ 0, increased by 1 on every `setMedia` and every effective `clearMedia`|
+|`holdRev`|int|≥ 0: the hold revision of §12.3|
 |`phase`|string|`idle` (no media), `paused`, `waiting` (will play once the barrier releases) or `playing`|
 |`positionMs`|int|0 ≤ positionMs ≤ the media's `durationMs`, so at most 604800000, and 0 in `idle`|
 |`atMs`|int|≥ 0, in relay time. In `playing`, the moment playback runs from `positionMs`. Clients ignore it in other phases.|
@@ -857,6 +859,7 @@ A new room starts with these values:
 |---|---|
 |`rev`|1|
 |`epoch`|0|
+|`holdRev`|0|
 |`phase`|`idle`|
 |`positionMs`|0|
 |`atMs`|the relay time of creation|
@@ -1055,7 +1058,7 @@ A room is in one of four phases:
 |`waiting`|The position holds at `positionMs` while the barrier waits for `waitingOn`.|
 |`playing`|The position advances from `positionMs` at `atMs` with `rate`.|
 
-*Pausing* at `p` stops every playback timer (§12.12) and sets `phase` to `paused`, `positionMs` to `p` and `waitingOn` to empty. It leaves `atMs` and `rate` unchanged.
+*Pausing* at `p` stops every playback timer (§12.12) and sets `phase` to `paused`, `positionMs` to `p` and `waitingOn` to empty, increasing `holdRev` as §12.3 says. It leaves `atMs` and `rate` unchanged.
 
 ### 12.2 Position
 
@@ -1081,7 +1084,9 @@ A participant is *counted* when all of these hold:
 - Its effective player is not `idle`.
 - It has not reported unavailable for the current epoch, as §7.5 defines.
 
-A participant is *ready* when its status epoch is the room's `epoch` and its `player` is `ready`. So a counted participant whose latest status is for another epoch is not ready.
+A participant is *ready* when its status epoch is the room's `epoch`, its `player` is `ready`, and it has no status hold or one equal to the room's `holdRev`. So a counted participant whose latest status is for another epoch is not ready, and neither is one whose `ready` was sent for an earlier hold.
+
+The *hold revision* `holdRev` numbers the positions the room holds at. It increases by 1 whenever an event makes the room hold at a new position: when the room enters `paused` or `waiting` from `playing` or `idle`, and when `positionMs` changes while the room stays `paused` or `waiting`. So every applied seek that moves the position, every pause from `playing`, every stall wait and every end of media increases it, and a `play` from `paused` does not. A participant that sends `holdRev` vouches with `ready` for that hold only. A participant that omits it, such as one that predates it, has no status hold, and its `ready` counts for any hold, as before.
 
 After `setMedia`, everyone connected counts as `loading` until it reports on the new media. A status in flight for the old media changes nothing.
 
@@ -1090,7 +1095,7 @@ After `setMedia`, everyone connected counts as `loading` until it reports on the
 To enter waiting at `p` with timeout `T`, the relay works in this order:
 
 1. Every playback timer stops.
-2. `phase` becomes `waiting`, and `positionMs` becomes `p`.
+2. `phase` becomes `waiting`, and `positionMs` becomes `p`, with `holdRev` increased as §12.3 says.
 3. The wait is a *stall wait* if a stall grace of §12.9 caused it, and not otherwise.
 4. `waitingOn` becomes the counted participants that are not ready, in join order.
 5. The barrier timer of §12.7 starts with `T`.
@@ -1281,6 +1286,7 @@ On start, the relay restores every room whose maximum age has not passed:
 - The room is `paused` at the persisted position, except that an idle room stays `idle`.
 - `waitingOn` is empty, and `atMs` is the restore time.
 - `rev` continues from the persisted value.
+- `holdRev` is 0.
 - Participants are disconnected, with `player` `idle`, and their tokens work.
 
 After a crash, the state can be up to 5 s old. `rev` can then go back, which §9.2 covers, and a room that was playing restores a position at most 5 s old.
@@ -1356,16 +1362,16 @@ The `rttMs` in `status` is the client's best round trip. That is the lowest `pon
 A member MUST send `status` at these times:
 
 - Right after `joined`.
-- After every change of `epoch`, `player`, `match` or `offsetMs`.
+- After every change of `epoch`, `holdRev`, `player`, `match` or `offsetMs`.
 - At least every 15 s.
 
-The `epoch` it sends is the room epoch of the last `joined` or accepted `room` that the client processed. §9.2 says which `room` messages a client accepts. `ready` means the player plays that epoch's media.
+The `epoch` it sends is the room epoch of the last `joined` or accepted `room` that the client processed, and the `holdRev` it sends is that snapshot's, absent when it has none. §9.2 says which `room` messages a client accepts. `ready` means the player plays that epoch's media, at that hold's position while the room holds.
 
 ### 16.4 Following the room
 
 The target at relay time `t` is `P(t) + offsetMs` (§12.2), as a position in the client's own file. In other words, the local position is the room position plus the user's offset for a differing file. A `matched` file plays at offset 0 unless the user sets one. The relay never applies offsets.
 
-A client reports `ready` only when its player can play at once and is close enough to the target that following it needs no seek. It reports `loading` while getting there, as §7.5 defines.
+A client reports `ready` only when its player can play at once and is close enough to the target that following it needs no seek. It reports `loading` while getting there, as §7.5 defines. A client derives the `player` of each status from the snapshot whose `holdRev` it sends, so its first status for a new hold is `ready` only when following that hold needs no seek.
 
 `SDK.md` §11 defines how SDKs follow the target, with their thresholds.
 

@@ -134,6 +134,10 @@ func scRestart(x *sc) error {
 	if ps := participants(r); len(ps) != 2 || str(ps[0], "peerId") != a.PeerID || str(ps[1], "peerId") != b.PeerID {
 		return fmt.Errorf("restored participants %v; want A then B", ps)
 	}
+	if h, ok := r["holdRev"].(float64); !ok || h != 0 || num(room, "holdRev") == 0 {
+		return fmt.Errorf("restored holdRev %v, %v before the restart; want 0 after a non-zero one (§14)", r["holdRev"],
+			room["holdRev"])
+	}
 	if err := posBetween(num(r, "positionMs"), room, clk.early(t0), clk.late(t1), "restored positionMs"); err != nil {
 		return err
 	}

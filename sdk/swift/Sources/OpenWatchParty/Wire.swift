@@ -40,6 +40,7 @@ enum Out {
             if let match = s.match { $0.putRaw("match", match.wireText) } else { $0.putNull("match") }
             $0.put("offsetMs", s.offsetMs)
             if let rtt = s.rttMs { $0.put("rttMs", rtt) }
+            if let holdRev = s.holdRev { $0.put("holdRev", holdRev) }
         }
     }
 
@@ -82,6 +83,7 @@ struct StatusFields: Equatable {
     var match: Match?
     var offsetMs: Int64
     var rttMs: Int64?
+    var holdRev: Int64?
 }
 
 /// Relay → client messages (SPEC.md §8) the SDK reads, checked against their schemas (SDK.md §8).
@@ -89,7 +91,7 @@ enum In {
     case joined(Joined)
     /// A `room`: the snapshot, the action of the event that published it (SPEC.md §9.1), and its `media` member as
     /// received, which the party checks only when the snapshot starts a new epoch (SDK.md §8).
-    case room(Room, action: Action?, media: JSON?)
+    case room(Room, holdRev: Int64?, action: Action?, media: JSON?)
     case pong(id: Int64, serverTime: Int64)
     /// `message` is the relay's text, for logs only.
     case error(code: String, message: String, re: String?)
@@ -102,6 +104,8 @@ enum In {
         let peerId: String
         let token: String
         let room: Room
+        /// The snapshot's hold revision, kept outside `Room`: nil when it has none (SDK.md §8).
+        let holdRev: Int64?
         let media: Media?
     }
 
@@ -119,7 +123,7 @@ enum In {
         case "joined":
             return joined(o).map(In.joined) ?? .malformedJoined
         case "room":
-            return room(doc).map { .room($0.room, action: $0.action, media: o["media"]) }
+            return room(doc).map { .room($0.room, holdRev: $0.holdRev, action: $0.action, media: o["media"]) }
         case "pong":
             // Only this SDK's own integer ids can be pending; a string id is someone else's.
             guard let id = o["id"]?.int, let serverTime = o["serverTime"]?.int, serverTime >= 0 else { return nil }
@@ -149,17 +153,26 @@ enum In {
         return .some(media)
     }
 
-    /// The snapshot and `action` of a `room` message (SDK.md §8); nil when either is malformed. `action`, when present,
-    /// is an object with a non-empty `kind` and `by` null or a peer ID. Its `type` and `media` members aren't read.
-    static func room(_ json: JSON) -> (room: Room, action: Action?)? {
-        guard let room = Room(json: json) else { return nil }
-        guard let actionJSON = json["action"] else { return (room, nil) }
+    /// The snapshot with its hold revision and the `action` of a `room` message (SDK.md §8); nil when either is
+    /// malformed. `action`, when present, is an object with a non-empty `kind` and `by` null or a peer ID. Its `type`
+    /// and `media` members aren't read.
+    static func room(_ json: JSON) -> (room: Room, holdRev: Int64?, action: Action?)? {
+        guard let room = Room(json: json), let holdRev = holdRev(json) else { return nil }
+        guard let actionJSON = json["action"] else { return (room, holdRev, nil) }
         guard let a = actionJSON.object, let byJSON = a["by"], let kind = a["kind"]?.string, !kind.isEmpty else {
             return nil
         }
-        if byJSON.isNull { return (room, Action(kind: kind, by: nil)) }
+        if byJSON.isNull { return (room, holdRev, Action(kind: kind, by: nil)) }
         guard let by = byJSON.string, isPeerId(by) else { return nil }
-        return (room, Action(kind: kind, by: by))
+        return (room, holdRev, Action(kind: kind, by: by))
+    }
+
+    /// A snapshot's `holdRev` member: `.some(nil)` when absent, the value when an int ≥ 0, nil when it is anything else
+    /// (SDK.md §8).
+    private static func holdRev(_ snapshot: JSON?) -> Int64?? {
+        guard let json = snapshot?["holdRev"] else { return .some(nil) }
+        guard let value = json.int, value >= 0 else { return nil }
+        return .some(value)
     }
 
     private static func joined(_ o: [String: JSON]) -> Joined? {
@@ -170,7 +183,8 @@ enum In {
               let peerId = you["peerId"]?.string, isPeerId(peerId),
               let token = you["token"]?.string, isToken(token),
               let room = Room(json: o["room"]),
+              let holdRev = holdRev(o["room"]),
               let media = descriptor(mediaJSON) else { return nil }
-        return Joined(code: code, peerId: peerId, token: token, room: room, media: media)
+        return Joined(code: code, peerId: peerId, token: token, room: room, holdRev: holdRev, media: media)
     }
 }

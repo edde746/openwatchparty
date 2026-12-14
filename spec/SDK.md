@@ -426,6 +426,7 @@ In these rules, an "int" is a JSON number that is integral as a double and withi
 |`rev`|an int ≥ 1|
 |`code`|matches `^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{6}$`|
 |`epoch`, `atMs`|ints ≥ 0|
+|`holdRev`|absent, or an int ≥ 0|
 |`phase`|`idle`, `paused`, `waiting` or `playing`|
 |`positionMs`|an int from 0 to 604800000, and 0 when `phase` is `idle`|
 |`rate`|a number from 0.5 to 2.0|
@@ -500,6 +501,8 @@ The SDK ignores other messages that fail their schema:
 ### Epoch and roles
 
 The party's epoch is the `epoch` of the last `joined` or accepted `room` it processed. Epochs are compared only for equality, never for order.
+
+The party's hold revision is the `holdRev` of the last `joined` or accepted `room` it processed, or none when that snapshot has none. Hold revisions, like epochs, are compared only for equality. The hold revision is not part of `Room` (§16.6).
 
 The party's own entry is the first entry in `participants` with its peer ID. A snapshot may have none. The host is the entry whose `host` is true. The party is a controller when it is the host, or when its own entry is present and `control` is `everyone`.
 
@@ -757,6 +760,7 @@ A `status` carries these fields:
 |`match`|§9, or null while the room has no media|
 |`offsetMs`|the offset (§13)|
 |`rttMs`|the clock's best round trip, absent before the first sample|
+|`holdRev`|the hold revision (§8), absent when there is none|
 
 `rttMs` is read at send time and never compared. A change of `rttMs` alone never sends a `status`.
 
@@ -850,10 +854,10 @@ Here `ready` means what `SPEC.md` §7.5 and §16.4 define: able to play at once,
 The SDK sends `status` at these times:
 
 - right after every `joined`, with the last-sent values cleared
-- when `epoch`, `player`, `match` or `offsetMs` differs from the last `status` sent on this connection
+- when `epoch`, `holdRev`, `player`, `match` or `offsetMs` differs from the last `status` sent on this connection
 - 15000 ms after the last `status`, a heartbeat that every send restarts
 
-At most one `status` goes out per 250 ms. A change inside the spacing goes out when the 250 ms are up, with the values of that moment, if they still differ. A `status` whose `epoch` differs from the last one sent skips the spacing.
+At most one `status` goes out per 250 ms. A change inside the spacing goes out when the 250 ms are up, with the values of that moment, if they still differ. A `status` whose `epoch` or `holdRev` differs from the last one sent skips the spacing.
 
 No `status` is sent while reconnecting, and the status timers stop at the drop. The SDK reads the adapter on every tick of §11.1, on `playerChanged()` and once the attached adapter's lane is empty.
 
@@ -864,6 +868,8 @@ The first `status` of a new epoch decides this participant's part in the room's 
 - `ready` stops it holding the room.
 
 A user who won't open the new media is taken out of the wait by `detachPlayer()` or `declineMismatch()`, as soon as the app knows.
+
+An accepted snapshot updates the player state of §10.2 before the SDK decides whether to send. So every status's `player` is derived from the snapshot its `epoch` and `holdRev` come from. The first `status` of a new hold revision decides this participant's part in that hold's wait as for a new epoch: `loading` keeps the room waiting, and `ready` stops it holding the room.
 
 ## 11. Following the room
 

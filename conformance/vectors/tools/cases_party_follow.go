@@ -257,6 +257,67 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SPEC.md §12.3, SDK.md §8, §10.3: a snapshot with a new holdRev is a new hold the relay waits on: the status for
+	// it skips the spacing. Its player is derived from that snapshot, so a seek away from the player acknowledges it
+	// loading at once. The held player is ready once the seek has landed, and that status, with the same holdRev,
+	// waits for the spacing.
+	{
+		tr := newTrace("a new holdRev is acknowledged at once inside the spacing; loading until the seek lands", setup())
+		room := tr.guestFollowingIn(playingRoom("host").holding(3), false)
+		tr.do(advance(100), out{})
+		tr.do(hold("p1"), out{})
+		room = followAction(room, 8, "waiting", 900_000, tr.relayNow()).holding(4)
+		room.WaitingOn = []string{"ann"}
+		room = followAnnAs(room, "ready", m500)
+		tr.do(recv(room.acted("seek", "ben").msg()), out{
+			Event:   objs(evAction("seek", "ben", false, 8)),
+			Command: objs(cmd("p1", "pause")),
+			Send:    objs(room.held(tr.status(2, "loading", m500))),
+			State:   state("player", "loading"),
+		})
+		tr.do(finish("p1"), out{Command: objs(cmd("p1", "seek", "positionMs", 900_000)), State: state("player", "ready")})
+		tr.do(advance(249), out{})
+		tr.do(advance(1), out{Send: objs(room.held(tr.status(2, "ready", m500)))})
+		add(tr)
+	}
+
+	// SPEC.md §12.3, SDK.md §10.2, §10.3: a new hold within reach of the player needs no seek, so its first status,
+	// sent at once inside the spacing, is ready with the new holdRev.
+	{
+		tr := newTrace("a new holdRev the player is close to is acknowledged ready at once", setup())
+		room := tr.guestFollowingIn(playingRoom("host").holding(3), false)
+		tr.do(advance(100), out{})
+		room = followAnnAs(followAction(room, 8, "paused", 610_350, tr.relayNow()).holding(4), "ready", m500)
+		tr.do(recv(room.acted("pause", "ben").msg()), out{
+			Event:   objs(evAction("pause", "ben", false, 8)),
+			Command: objs(cmd("p1", "pause")),
+			Send:    objs(room.held(tr.status(2, "ready", m500))),
+		})
+		add(tr)
+	}
+
+	// SDK.md §8, §10.1, §10.3, §14: the holdRev a status echoes is the last joined's as it is: a resume's joined with
+	// a lower one is echoed, and one without holdRev, as from a relay that predates it, sends none.
+	{
+		s := setup()
+		s.Random = []float64{0, 0} // each attempt waits 500 × 0.5 ms
+		tr := newTrace("a status echoes the joined holdRev as it is, lower or absent", s)
+		room := newRoom(3, tr.relayNow(), ben, ann).holding(5)
+		tr.guestJoined(trCode, room, nil)
+		bare := room
+		bare.HoldRev = nil
+		for i, back := range []snap{room.holding(2), bare} {
+			back.Rev = room.Rev + 1 + int64(i)
+			tr.do(drop(1006), rsReconnecting())
+			tr.rsAttempt(250, trURL)
+			tr.do(recv(joinedMsg("ann", back, nil, tr.relayNow())), out{
+				Send:  objs(back.held(tr.status(0, "idle", nil))),
+				State: state("connection", "connected", "room", back.Rev),
+			})
+		}
+		add(tr)
+	}
+
 	// SDK.md §10.2 rule 5, §11.1, §11.2: a seek queued behind a running command counts as in flight: loading until
 	// it has run; it runs once the pause before it finishes, and the player waits 250 ms for the room.
 	{

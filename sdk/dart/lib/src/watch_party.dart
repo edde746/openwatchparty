@@ -114,6 +114,7 @@ final class WatchParty<T> {
   String? _token;
   var _rev = 0;
   var _epoch = 0;
+  int? _holdRev; // the hold revision of the last snapshot processed, null when it had none (SDK.md §8)
   var _ownEpoch = false;
 
   /// The descriptor this party last sent in `setMedia`, with the app's ref for its file (SDK.md §9.1).
@@ -467,6 +468,7 @@ final class WatchParty<T> {
     _peerId = joined.peerId;
     _token = joined.token;
     _room = joined.room;
+    _holdRev = joined.holdRev;
     _rev = joined.room.rev;
     _connection = Connection.connected;
     _lastStatus = null;
@@ -514,9 +516,9 @@ final class WatchParty<T> {
     try {
       switch (message.map['type']) {
         case 'room':
-          final (:room, :action) = parseRoomMessage(message.map);
+          final (:room, :holdRev, :action) = parseRoomMessage(message.map);
           if (room.rev <= _rev) return;
-          if (room.epoch == _epoch) return _acceptRoom(room, action);
+          if (room.epoch == _epoch) return _acceptRoom(room, holdRev, action);
           final Media? media;
           try {
             media = _receivedMedia(message);
@@ -527,7 +529,7 @@ final class WatchParty<T> {
                 const PartyException(ErrorCode.invalidMessage, 'the relay sent a new epoch without valid media'));
             return;
           }
-          _acceptRoom(room, action, newEpoch: (media: media));
+          _acceptRoom(room, holdRev, action, newEpoch: (media: media));
         case 'error':
           if (_relayError(message) case final error?) _onRefusal(error);
         case 'closed':
@@ -541,9 +543,10 @@ final class WatchParty<T> {
 
   /// An accepted `room`: the snapshot replaces the last one; a new epoch, with [newEpoch]'s media, starts before the
   /// snapshot is handled (SDK.md §8).
-  void _acceptRoom(Room room, RoomAction? action, {({Media? media})? newEpoch}) {
+  void _acceptRoom(Room room, int? holdRev, RoomAction? action, {({Media? media})? newEpoch}) {
     final previous = _room;
     _room = room;
+    _holdRev = holdRev;
     _rev = room.rev;
     // Only this party's own action of the held command's kind, with its value, answers it (SDK.md §12).
     final answers = _holdAnswers;
@@ -1336,7 +1339,7 @@ final class WatchParty<T> {
   // Status (SDK.md §10)
 
   _StatusKey get _statusKey =>
-      (epoch: _epoch, player: _player, match: _media == null ? null : _match, offsetMs: _offsetMs);
+      (epoch: _epoch, holdRev: _holdRev, player: _player, match: _media == null ? null : _match, offsetMs: _offsetMs);
 
   /// Recomputes the player state, publishes the state and sends `status` when it changed.
   void _refresh() {
@@ -1346,8 +1349,11 @@ final class WatchParty<T> {
     _publish();
     if (_connection != Connection.connected || _lastStatus == _statusKey) return;
     final since = _lastStatusAt == null ? null : _nowMs() - _lastStatusAt!;
-    // A status for a new epoch skips the spacing: the relay waits for it (SDK.md §10.3).
-    if (since == null || since >= _statusSpacingMs || _lastStatus?.epoch != _epoch) {
+    // A status for a new epoch or hold skips the spacing: the relay waits for it (SDK.md §10.3).
+    if (since == null ||
+        since >= _statusSpacingMs ||
+        _lastStatus?.epoch != _epoch ||
+        _lastStatus?.holdRev != _holdRev) {
       _sendStatus();
     } else {
       _statusTimer ??= Timer(Duration(milliseconds: _statusSpacingMs - since), () {
@@ -1369,6 +1375,7 @@ final class WatchParty<T> {
       'match': key.match?.toJson(),
       'offsetMs': key.offsetMs,
       if (rtt != null) 'rttMs': rtt,
+      if (key.holdRev case final holdRev?) 'holdRev': holdRev,
     });
     _lastStatus = key;
     _lastStatusAt = _nowMs();
@@ -1705,6 +1712,7 @@ final class WatchParty<T> {
     _room = null;
     _rev = 0;
     _epoch = 0;
+    _holdRev = null;
     _ownEpoch = false;
     _own = null;
     _pendingSetMedia = null;
@@ -1778,14 +1786,14 @@ final class WatchParty<T> {
   }
 }
 
-typedef _StatusKey = ({int epoch, PlayerState player, Match? match, int offsetMs});
+typedef _StatusKey = ({int epoch, int? holdRev, PlayerState player, Match? match, int offsetMs});
 
 /// A resume token (SPEC.md §11.1): 32 random bytes, base64url without padding.
 final _tokenPattern = RegExp(r'^[A-Za-z0-9_-]{43}$');
 
 /// The fields of a `joined`.
 final class _Joined {
-  _Joined._(this.code, this.peerId, this.token, this.room, this.media);
+  _Joined._(this.code, this.peerId, this.token, this.room, this.holdRev, this.media);
 
   /// Throws [FormatException] when [joined] fails `joined.schema.json` or its media the receive checks (SDK.md §8).
   factory _Joined.parse(JsonObject joined) {
@@ -1796,13 +1804,15 @@ final class _Joined {
     if (!isRelayCode(code) || !isPeerId(peerId) || !_tokenPattern.hasMatch(token) || joined.integer('serverTime') < 0) {
       throw const FormatException('malformed joined');
     }
-    return _Joined._(code, peerId, token, Room.fromJson(joined.object('room').map), _receivedMedia(joined));
+    final room = joined.object('room').map;
+    return _Joined._(code, peerId, token, Room.fromJson(room), parseHoldRev(room), _receivedMedia(joined));
   }
 
   final String code;
   final String peerId;
   final String token;
   final Room room;
+  final int? holdRev;
   final Media? media;
 }
 

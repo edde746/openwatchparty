@@ -59,6 +59,7 @@ export interface WatchPartyOptions<T> {
 
 interface StatusValues {
   epoch: number;
+  holdRev: number | null;
   player: PlayerState;
   match: Match | null;
   offsetMs: number;
@@ -155,6 +156,8 @@ export class WatchParty<T = unknown> {
   #room: Room | null = null;
   #media: Media | null = null;
   #epoch = 0;
+  /** The hold revision of the last snapshot processed, null when it had none (SDK.md §8). */
+  #holdRev: number | null = null;
   /** The descriptor, ref and start position of the last `setMedia` this party sent. */
   #own: OwnMedia<T> | null = null;
   #isOwnMedia = false;
@@ -896,6 +899,7 @@ export class WatchParty<T = unknown> {
     this.#peerId = joined.peerId;
     const before = this.#room;
     this.#room = joined.room;
+    this.#holdRev = joined.holdRev;
     // The setMedia that goes out right after the status (SDK.md §10.2, §14).
     let send: OwnMedia<T> | null = null;
     // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
@@ -950,7 +954,7 @@ export class WatchParty<T = unknown> {
             return;
           }
         }
-        this.#acceptRoom(parsed.room, parsed.action, media);
+        this.#acceptRoom(parsed.room, parsed.holdRev, parsed.action, media);
         return;
       }
       case "error": {
@@ -967,9 +971,10 @@ export class WatchParty<T = unknown> {
   }
 
   /** An accepted snapshot; `media` is the new epoch's, undefined when the epoch stays. */
-  #acceptRoom(room: Room, action: Action | null, media: Media | null | undefined): void {
+  #acceptRoom(room: Room, holdRev: number | null, action: Action | null, media: Media | null | undefined): void {
     const before = this.#room!;
     this.#room = room;
+    this.#holdRev = holdRev;
     if (media !== undefined) {
       this.#epoch = room.epoch;
       this.#media = media;
@@ -1161,6 +1166,7 @@ export class WatchParty<T = unknown> {
     this.#room = null;
     this.#media = null;
     this.#epoch = 0;
+    this.#holdRev = null;
     this.#own = null;
     this.#isOwnMedia = false;
     this.#pendingSetMedia = false;
@@ -1630,7 +1636,13 @@ export class WatchParty<T = unknown> {
   // Status (SDK.md §10.3)
 
   #values(): StatusValues {
-    return { epoch: this.#epoch, player: this.#player, match: this.#match, offsetMs: this.#offsetMs };
+    return {
+      epoch: this.#epoch,
+      holdRev: this.#holdRev,
+      player: this.#player,
+      match: this.#match,
+      offsetMs: this.#offsetMs,
+    };
   }
 
   #queueStatus(force = false): void {
@@ -1638,10 +1650,10 @@ export class WatchParty<T = unknown> {
     if (force) this.#statusForce = true;
     const values = this.#values();
     if (!this.#statusForce && this.#sent !== null && !statusDiffers(values, this.#sent)) return;
-    // A status for a new epoch goes out at once: the relay waits on it after setMedia.
-    const newEpoch = this.#sent !== null && values.epoch !== this.#sent.epoch;
+    // A status for a new epoch or hold goes out at once: the relay waits on it.
+    const fresh = this.#sent !== null && (values.epoch !== this.#sent.epoch || values.holdRev !== this.#sent.holdRev);
     const wait = this.#sentAt + STATUS_SPACING_MS - this.#env.nowMs();
-    if (wait > 0 && !newEpoch) {
+    if (wait > 0 && !fresh) {
       this.#statusTimer ??= later(() => {
         this.#statusTimer = undefined;
         this.#queueStatus();
@@ -1658,9 +1670,11 @@ export class WatchParty<T = unknown> {
     this.#statusTimer = undefined;
     this.#statusForce = false;
     const values = this.#values();
-    const msg: Record<string, unknown> = { type: "status", ...values };
+    const { holdRev, ...fields } = values;
+    const msg: Record<string, unknown> = { type: "status", ...fields };
     const best = link.clock.best;
     if (best !== null) msg["rttMs"] = best.rttMs;
+    if (holdRev !== null) msg["holdRev"] = holdRev;
     link.send(msg);
     this.#sent = values;
     this.#sentAt = this.#env.nowMs();
@@ -1801,7 +1815,9 @@ function statusDiffers(a: StatusValues, b: StatusValues): boolean {
   const sameMatch =
     a.match === b.match ||
     (a.match !== null && b.match !== null && a.match.state === b.match.state && a.match.deltaMs === b.match.deltaMs);
-  return a.epoch !== b.epoch || a.player !== b.player || a.offsetMs !== b.offsetMs || !sameMatch;
+  return (
+    a.epoch !== b.epoch || a.holdRev !== b.holdRev || a.player !== b.player || a.offsetMs !== b.offsetMs || !sameMatch
+  );
 }
 
 function actionEvent(action: Action, room: Room, myPeerId: string | null): PartyEvent {

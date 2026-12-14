@@ -1,0 +1,12 @@
+{
+  "type": "status",
+  "epoch": 3,
+  "player": "loading",
+  "match": {
+    "state": "matched",
+    "deltaMs": -120
+  },
+  "offsetMs": 0,
+  "rttMs": 48,
+  "holdRev": 12
+}

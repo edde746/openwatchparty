@@ -103,6 +103,65 @@ func TestBarrierWaitsForEveryoneReady(t *testing.T) {
 	}
 }
 
+// SPEC.md §7.5, §12.3: a ready that names an earlier holdRev doesn't count; one without holdRev counts as before.
+func TestBarrierCountsReadyOnlyForTheCurrentHold(t *testing.T) {
+	tr := startRelay(t, testConfig())
+	host, member, old := tr.dial(), tr.dial(), tr.dial()
+	host.create("Host", "Test/1.0")
+	member.join(host.code, "Member")
+	old.join(host.code, "Old")
+	ready := func(c *client, holdRev int64) {
+		c.send(msg{"type": "status", "epoch": 1, "player": "ready", "match": nil, "offsetMs": 0, "holdRev": holdRev})
+	}
+	host.setMedia(movie, 1000)
+	r := host.expectMedia()
+	first := num(r, "holdRev")
+	if first != 1 {
+		t.Fatalf("setMedia from idle is the first hold: %v", r)
+	}
+	ready(host, first)
+	ready(member, first)
+	old.status(1, "ready")
+	host.until("released", phase("playing"))
+
+	host.send(msg{"type": "seek", "positionMs": 60000})
+	r = host.until("seek", func(r msg) bool { return actionKind(r) == "seek" })
+	if r["phase"] != "waiting" || num(r, "holdRev") != first+1 ||
+		!slices.Equal(waitingOn(r), []string{host.peerID, member.peerID}) {
+		t.Fatalf("the seek's wait: %v", r)
+	}
+	ready(member, first)
+	ready(host, first+1)
+	r = host.until("host ready", func(r msg) bool { return slices.Equal(waitingOn(r), []string{member.peerID}) })
+	if r["phase"] != "waiting" {
+		t.Fatalf("a ready for the old hold released the room: %v", r)
+	}
+	ready(member, first+1)
+	if r = host.until("released", phase("playing")); num(r, "holdRev") != first+1 {
+		t.Fatalf("release keeps holdRev: %v", r)
+	}
+
+	host.send(msg{"type": "pause"})
+	r = host.until("paused", phase("paused"))
+	if num(r, "holdRev") != first+2 {
+		t.Fatalf("a pause from playing is a new hold: %v", r)
+	}
+	host.send(msg{"type": "seek", "positionMs": num(r, "positionMs")})
+	if r = host.until("seek", func(r msg) bool { return actionKind(r) == "seek" }); num(r, "holdRev") != first+2 {
+		t.Fatalf("a paused seek to the same position is no new hold: %v", r)
+	}
+	for _, c := range []*client{host, member} {
+		ready(c, first+2)
+		c.send(msg{"type": "ping", "id": 1}) // the pong comes once the status was handled
+		c.expect("pong")
+	}
+	host.send(msg{"type": "play"})
+	if r = host.until("play", func(r msg) bool { return actionKind(r) == "play" }); r["phase"] != "playing" ||
+		num(r, "holdRev") != first+2 {
+		t.Fatalf("a play from paused is no new hold and releases on fresh readies: %v", r)
+	}
+}
+
 func TestBarrierTimeoutExcludes(t *testing.T) {
 	cfg := testConfig()
 	cfg.TimerScale = 0.01 // mediaWaitMs 300, waitMs 150, exclusionMs 600

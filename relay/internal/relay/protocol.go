@@ -405,6 +405,8 @@ type command struct {
 	offsetMs int64
 	rttMs    int64
 	hasRtt   bool
+	holdRev  int64
+	hasHold  bool
 
 	positionMs  int64 // pause, seek, setMedia
 	hasPosition bool
@@ -431,6 +433,7 @@ func parseCommand(typ string, f fields) (*command, *relayError) {
 		cmd.match = a.match()
 		cmd.offsetMs = a.between("offsetMs", -maxDurationMs, maxDurationMs)
 		cmd.rttMs, cmd.hasRtt = a.optInteger("rttMs", 0)
+		cmd.holdRev, cmd.hasHold = a.optInteger("holdRev", 0)
 	case "pause":
 		cmd.positionMs, cmd.hasPosition = a.optInteger("positionMs", 0)
 	case "seek":
@@ -675,6 +678,7 @@ type snapshot struct {
 	Rev          int64             `json:"rev"`
 	Code         string            `json:"code"`
 	Epoch        int64             `json:"epoch"`
+	HoldRev      int64             `json:"holdRev"`
 	Phase        string            `json:"phase"`
 	PositionMs   int64             `json:"positionMs"`
 	AtMs         int64             `json:"atMs"`

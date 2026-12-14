@@ -354,6 +354,7 @@ func snapshot(m object) bool {
 	ok := required(m, "rev", intAtLeast(1)) &&
 		required(m, "code", matches(codePattern)) &&
 		required(m, "epoch", intAtLeast(0)) &&
+		optional(m, "holdRev", intAtLeast(0)) &&
 		required(m, "phase", oneOf("idle", "paused", "waiting", "playing")) &&
 		required(m, "positionMs", positionMs) &&
 		required(m, "atMs", intAtLeast(0)) &&

@@ -1610,6 +1610,8 @@ func roomCheckTable() Table {
 	add("offsetMs -604800000", withGuest("offsetMs", "-604800000"))
 	add("unknown members are ignored", room("theme", `"dark"`, "participants", list(host("avatar", `"x"`), guest())))
 	add("peer IDs of 16 characters", room("participants", list(host("peerId", `"Ab-_0123456789xy"`), guest())))
+	add("holdRev 0", room("holdRev", "0"))
+	add("holdRev 7", room("holdRev", "7"))
 
 	add("not an object", `[42]`)
 	for _, k := range []string{"rev", "code", "epoch", "phase", "positionMs", "atMs", "rate", "control", "locked",
@@ -1623,6 +1625,11 @@ func roomCheckTable() Table {
 	add("code of 5 symbols", room("code", `"K7MQ2"`))
 	add("code with a letter outside the alphabet", room("code", `"K7MQ2I"`))
 	add("epoch negative", room("epoch", "-1"))
+	add("holdRev negative", room("holdRev", "-1"))
+	add("holdRev not integral", room("holdRev", "1.5"))
+	add("holdRev a string", room("holdRev", `"3"`))
+	add("holdRev null", room("holdRev", "null"))
+	add("holdRev a boolean", room("holdRev", "true"))
 	add("phase unknown", room("phase", `"stopped"`))
 	add("phase upper case", room("phase", `"Playing"`))
 	add("positionMs negative", room("positionMs", "-1"))

@@ -114,6 +114,7 @@ public class WatchParty<T> internal constructor(
     private var room: Room? = null
 
     private var epoch = 0L
+    private var holdRev: Long? = null // the hold revision of the last snapshot processed (SDK.md §8)
     private var media: Media? = null
     /** The descriptor of this party's last `setMedia`, and the choice for it: the app's file (SDK.md §9.1). */
     private var own: OwnMedia<T>? = null
@@ -532,6 +533,7 @@ public class WatchParty<T> internal constructor(
         link.onPong = {}
         link.onClosed = { code -> linkClosed(link, code) }
         room = joined.room
+        holdRev = joined.holdRev
         connection = Connection.CONNECTED
         resumeWindow?.cancel()
         resumeWindow = null
@@ -608,6 +610,7 @@ public class WatchParty<T> internal constructor(
             return
         }
         room = next
+        holdRev = message.holdRev
         if (starts) {
             // Only an epoch of this party's own `setMedia` answers the one in flight: a clear's has null media, another
             // host's their action. It is checked against the descriptor in flight before a waiting one goes out.
@@ -1287,6 +1290,7 @@ public class WatchParty<T> internal constructor(
 
     private fun statusFields() = StatusFields(
         epoch = epoch,
+        holdRev = holdRev,
         player = playerState,
         match = if (media != null) match else null,
         offsetMs = offsetMs,
@@ -1294,8 +1298,8 @@ public class WatchParty<T> internal constructor(
     )
 
     /**
-     * Sends `status` when it changed (or [force]), at most one per 250 ms except the first for a new epoch, which goes
-     * out at once; never while reconnecting.
+     * Sends `status` when it changed (or [force]), at most one per 250 ms except the first for a new epoch or hold
+     * revision, which goes out at once; never while reconnecting.
      */
     private fun requestStatus(force: Boolean = false) {
         if (connection != Connection.CONNECTED) return
@@ -1305,7 +1309,7 @@ public class WatchParty<T> internal constructor(
         if (!changed && !force && !statusForced) return
         val lastAt = lastStatusAtMs
         val since = lastAt?.let { clock.nowMs() - it }
-        if (since == null || since >= Owp.STATUS_SPACING_MS || last?.epoch != fields.epoch) {
+        if (since == null || since >= Owp.STATUS_SPACING_MS || last?.epoch != fields.epoch || last?.holdRev != fields.holdRev) {
             sendStatus(fields)
         } else {
             if (force) statusForced = true
@@ -1754,6 +1758,7 @@ public class WatchParty<T> internal constructor(
         resumeMessage = null
         room = null
         epoch = 0
+        holdRev = null
         media = null
         own = null
         ownEpoch = false

@@ -532,6 +532,143 @@ func scStall(x *sc) error {
 	return a.expectNone(grace+300*time.Millisecond, "stall from a buffering status for another epoch", isPhase("waiting"))
 }
 
+// scHoldRev: holdRev increases on every new hold point (a seek in playing, a pause from playing, a paused seek that
+// moves the position, a stall wait) and not on a play from paused or a paused seek to the same position. A ready that
+// echoes an earlier holdRev doesn't count, one with the current value does, and one without holdRev counts for any
+// hold (§7.5, §12.3).
+func scHoldRev(x *sc) error {
+	cs, err := x.playing(3, 10, 7_200_000)
+	if err != nil {
+		return err
+	}
+	a, b := cs[0], cs[1] // A and B echo holdRev; the third, like a client that predates it, doesn't
+	hold, ok := a.lastRoom()["holdRev"].(float64)
+	if !ok {
+		return fmt.Errorf("snapshot without holdRev: %s", brief(a.lastRoom()))
+	}
+	// ack sends a status with holdRev h and returns once the relay handled it: a ready that changes nothing visible
+	// publishes no snapshot, so a ping after it marks that point.
+	ack := func(cl *Client, player string, h float64) error {
+		m := statusMsg(1, player, matched(), 10)
+		m["holdRev"] = h
+		id := fmt.Sprintf("ack-%d", time.Now().UnixNano())
+		if err := cl.sendBatch(m, Msg{"type": "ping", "id": id}); err != nil {
+			return err
+		}
+		_, err := cl.waitFor(reply, "pong", func(m Msg) bool { return isType("pong")(m) && str(m, "id") == id })
+		return err
+	}
+	acked := func(h float64) error {
+		for _, cl := range []*Client{a, b} {
+			if err := ack(cl, "ready", h); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	expectHold := func(what string, r Msg, h float64) error {
+		if num(r, "holdRev") != h {
+			return fmt.Errorf("%s: holdRev %v, want %v: %s", what, r["holdRev"], h, brief(r))
+		}
+		return nil
+	}
+	isAction := func(kind string) func(Msg) bool {
+		return isRoom(func(m Msg) bool { k, _ := actionOf(m); return k == kind })
+	}
+	if err := acked(hold); err != nil {
+		return err
+	}
+
+	// A seek in playing: A and B acknowledged the old hold only, so both hold the room; C counts as ready.
+	_ = a.send(Msg{"type": "seek", "positionMs": 30000})
+	r, err := a.waitFor(reply, "seek", isAction("seek"))
+	if err != nil {
+		return err
+	}
+	hold++
+	if err := expectHold("seek in playing", r, hold); err != nil {
+		return err
+	}
+	if str(r, "phase") != "waiting" || !equalStrings(strList(r, "waitingOn"), []string{a.PeerID, b.PeerID}) {
+		return fmt.Errorf("seek in playing with readies for the old hold: %s; want waiting on A and B", brief(r))
+	}
+	if err := ack(b, "ready", hold-1); err != nil {
+		return err
+	}
+	if err := ack(a, "ready", hold); err != nil {
+		return err
+	}
+	if r = a.lastRoom(); !waitingOnIs(b.PeerID)(r) {
+		return fmt.Errorf("after A's ready for the new hold and B's for the old one: %s; want waiting on B", brief(r))
+	}
+	_ = ack(b, "ready", hold)
+	if r, err = a.waitFor(reply, "released", isPhase("playing")); err != nil {
+		return err
+	}
+	if err := expectHold("release", r, hold); err != nil {
+		return err
+	}
+
+	// A pause from playing is a new hold; a play from paused isn't, and releases at once on fresh readies.
+	_ = a.send(Msg{"type": "pause"})
+	if r, err = a.waitFor(reply, "paused", isPhase("paused")); err != nil {
+		return err
+	}
+	hold++
+	if err := expectHold("pause from playing", r, hold); err != nil {
+		return err
+	}
+	if err := acked(hold); err != nil {
+		return err
+	}
+	if r, err = playNow(a, a); err != nil {
+		return err
+	}
+	if err := expectHold("play from paused", r, hold); err != nil {
+		return err
+	}
+
+	// A paused seek that moves the position is a new hold; one to the same position isn't.
+	_ = a.send(Msg{"type": "pause"})
+	if _, err = a.waitFor(reply, "paused", isPhase("paused")); err != nil {
+		return err
+	}
+	hold++
+	for _, s := range []struct {
+		hold float64
+		what string
+	}{{hold + 1, "paused seek to a new position"}, {hold + 1, "paused seek to the same position"}} {
+		_ = a.send(Msg{"type": "seek", "positionMs": 40000})
+		if r, err = a.waitFor(reply, s.what, isAction("seek")); err != nil {
+			return err
+		}
+		if err := expectHold(s.what, r, s.hold); err != nil {
+			return err
+		}
+	}
+	hold++
+
+	// A stall wait is a new hold.
+	if err := acked(hold); err != nil {
+		return err
+	}
+	if _, err = playNow(a, a); err != nil {
+		return err
+	}
+	_ = ack(b, "buffering", hold)
+	if r, err = a.waitFor(x.polD("stallGraceMs")+reply, "stall", isAction("stall")); err != nil {
+		return err
+	}
+	hold++
+	if err := expectHold("stall wait", r, hold); err != nil {
+		return err
+	}
+	if !equalStrings(strList(r, "waitingOn"), []string{a.PeerID, b.PeerID}) {
+		return fmt.Errorf("stall wait: %s; want waiting on A and B, not the third", brief(r))
+	}
+	return nil
+}
+
 // scSeekCoalesce: a seek within seekCoalesceMs of the last applied one is held, replaced by later ones, and applied
 // seekCoalesceMs after the last, under the rules of the phase at that moment; setMedia drops a held seek (§12.8).
 func scSeekCoalesce(x *sc) error {

@@ -1,0 +1,8 @@
+{
+  "type": "status",
+  "epoch": 3,
+  "player": "ready",
+  "match": null,
+  "offsetMs": 0,
+  "holdRev": 1.5
+}
