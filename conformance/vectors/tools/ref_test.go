@@ -362,6 +362,16 @@ func TestMediaSizes(t *testing.T) {
 	if !CheckMedia(media(4096-42), true) || CheckMedia(media(4097-42), true) || !CheckMedia(media(4097-42), false) {
 		t.Error("descriptor size limit")
 	}
+	// The SDK drops members it doesn't know inside series and file, so they don't count towards the limit.
+	long := strings.Repeat("a", 4200)
+	for _, d := range []string{
+		`{"kind": "movie", "title": "T", "durationMs": 1, "file": {"title": "` + long + `"}}`,
+		`{"kind": "episode", "title": "T", "durationMs": 1, "series": {"title": "S", "name": "` + long + `"}}`,
+	} {
+		if !CheckMedia([]byte(d), true) {
+			t.Errorf("an unknown nested member counted towards the size limit: %.80s", d)
+		}
+	}
 }
 
 func TestRoomRate(t *testing.T) {

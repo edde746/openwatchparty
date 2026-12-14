@@ -305,10 +305,10 @@ func SentSizes(m object) (whole, extBytes int) {
 		}
 	}
 	keep(sent, m, "kind", "title", "year", "ids", "season", "episode", "durationMs", "ext")
-	for _, k := range []string{"series", "file"} {
+	for k, keys := range map[string][]string{"series": {"title", "year", "ids"}, "file": {"sizeBytes", "oshash", "name"}} {
 		if src, ok := m[k].(object); ok {
 			dst := object{}
-			keep(dst, src, "title", "year", "ids", "sizeBytes", "oshash", "name")
+			keep(dst, src, keys...)
 			sent[k] = dst
 		}
 	}
