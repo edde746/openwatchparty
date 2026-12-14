@@ -78,6 +78,16 @@ test("descriptors compare as JSON values, member order ignored", () => {
   assert.ok(!mediaEquals(a, { ...b, year: 1996 }));
 });
 
+test("empty ids and series ids compare equal to absent ones, and an empty ext does not", () => {
+  const series = { title: "The Wire" };
+  const a: Media = { kind: "episode", title: "The Target", series, season: 1, episode: 1, durationMs: 1 };
+  assert.ok(mediaEquals(a, { ...a, ids: {} }));
+  assert.ok(mediaEquals({ ...a, ids: {} }, a));
+  assert.ok(mediaEquals(a, { ...a, series: { ...series, ids: {} } }));
+  assert.ok(!mediaEquals(a, { ...a, ids: { imdb: "tt0749451" } }));
+  assert.ok(!mediaEquals(a, { ...a, ext: {} }));
+});
+
 test("formatCode shows a code in two groups", () => {
   assert.equal(formatCode(" k7mq2x "), "K7M-Q2X");
   assert.throws(() => formatCode("K7MQ2"), { code: "invalid_code" });

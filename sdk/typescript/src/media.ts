@@ -47,14 +47,28 @@ export function sendableMedia(value: unknown): Media {
   return checked;
 }
 
-/** @internal Whether two descriptors are the same JSON value (member order doesn't matter). */
+/**
+ * @internal Whether two descriptors are the same JSON value (member order doesn't matter). Empty `ids` and
+ * `series.ids` count as absent (SDK.md §9.7).
+ */
 export function mediaEquals(a: Media, b: Media): boolean {
   try {
-    return canonical(a) === canonical(b);
+    return canonical(withoutEmptyIds(a)) === canonical(withoutEmptyIds(b));
   } catch {
     // One is a received `ext` too deep to walk; the other was checked for sending, so it isn't that deep.
     return false;
   }
+}
+
+function withoutEmptyIds(m: Media): Media {
+  const { ids, series, ...rest } = m;
+  const out: Writable<Media> = rest;
+  if (ids !== undefined && Object.keys(ids).length > 0) out.ids = ids;
+  if (series !== undefined) {
+    const { ids: seriesIds, ...seriesRest } = series;
+    out.series = seriesIds !== undefined && Object.keys(seriesIds).length > 0 ? series : seriesRest;
+  }
+  return out;
 }
 
 /**
