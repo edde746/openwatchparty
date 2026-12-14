@@ -175,6 +175,41 @@ func TestRestoredRoomsExpiringAtStartLeave(t *testing.T) {
 	}
 }
 
+// TestFailedSaveIsRetried: when the write after a room ends fails, the relay
+// writes again without any other change, so the ended room leaves rooms.json
+// once the disk works again.
+func TestFailedSaveIsRetried(t *testing.T) {
+	cfg := testConfig()
+	cfg.StateDir = t.TempDir()
+	path := filepath.Join(cfg.StateDir, roomsFile)
+	saved := func(code string, want bool) {
+		t.Helper()
+		for deadline := time.Now().Add(6 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			data, _ := os.ReadFile(path)
+			if strings.Contains(string(data), code) == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("room in %s: %v, want %v", roomsFile, !want, want)
+			}
+		}
+	}
+	tr := startRelay(t, cfg)
+	host := tr.dial()
+	host.create("Host", "Test/1.0")
+	saved(host.code, true)
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil { // the next write can't create its temporary file
+		t.Fatal(err)
+	}
+	host.send(msg{"type": "end"})
+	host.expect("closed")
+	time.Sleep(2 * minSaveInterval) // the write after the end has failed
+	if err := os.Remove(path + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	saved(host.code, false)
+}
+
 // TestRestoreChecksOffsets: a saved participant's offsetMs past ±604800000
 // makes the room invalid, as a status with it would have been refused.
 func TestRestoreChecksOffsets(t *testing.T) {

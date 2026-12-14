@@ -25,7 +25,8 @@ const (
 	// burst of changes makes one write. The interval grows with the room
 	// count, since each write holds every room. While a room plays, writes
 	// also come every checkpointInterval, so its saved position moves on. Both
-	// stay below SPEC.md §14's 5 s with time left for the write.
+	// stay below SPEC.md §14's 5 s with time left for the write. A failed
+	// write is tried again after checkpointInterval.
 	minSaveInterval    = time.Second
 	maxSaveInterval    = 4 * time.Second
 	saveIntervalRoom   = time.Millisecond // per room held
@@ -129,10 +130,10 @@ func (st *store) run() {
 	}
 }
 
-// save writes every room the relay holds and reports whether one of them is
-// playing. Each room's lock is held only to copy its record; encoding and the
-// write run without any room lock.
-func (st *store) save() (playing bool) {
+// save writes every room the relay holds and reports whether another write is
+// due: one of them is playing, or this write failed. Each room's lock is held
+// only to copy its record; encoding and the write run without any room lock.
+func (st *store) save() (again bool) {
 	rooms := st.srv.roomList()
 	now := st.srv.now()
 	file := stateFile{Version: stateVersion, Rooms: make([]roomRecord, 0, len(rooms))}
@@ -140,14 +141,15 @@ func (st *store) save() (playing bool) {
 		r.mu.Lock()
 		if !r.closed {
 			file.Rooms = append(file.Rooms, r.record(now))
-			playing = playing || r.phase == phasePlaying
+			again = again || r.phase == phasePlaying
 		}
 		r.mu.Unlock()
 	}
 	if err := writeFileAtomic(st.path, encode(file)); err != nil {
 		st.logError("room state not saved", err)
+		return true
 	}
-	return playing
+	return again
 }
 
 func (st *store) logError(what string, err error) {
