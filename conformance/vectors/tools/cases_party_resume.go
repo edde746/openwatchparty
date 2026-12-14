@@ -296,6 +296,19 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §5, §7.1: the same slow pongs until local 5000; the ping sent then is answered at once and gives the first
+	// accepted sample, before 10000 ms after sending create, so the connection stays.
+	{
+		tr := newTrace("a member connection whose first accepted clock sample comes within 10 s of sending create stays", setup())
+		tr.do(rsRtt(1100), out{})
+		tr.rsCreated()
+		tr.do(advance(4999), out{})
+		tr.do(rsRtt(0), out{})
+		tr.do(advance(1), out{})
+		tr.do(advance(5000), out{State: state("connection", "connected")})
+		add(tr)
+	}
+
 	// SDK.md §7.4, §14: close status 4000 ends the party as replaced, with no attempt and no draw.
 	{
 		tr := newTrace("close status 4000 ends the party as replaced and never resumes", setup())
