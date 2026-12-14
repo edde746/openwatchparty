@@ -123,6 +123,8 @@ public class WatchParty<T> internal constructor(
     private var pendingSetMedia: String? = null
     /** The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2). */
     private var waitingSetMedia: SetMediaCall<T>? = null
+    /** A `clearMedia` followed the `setMedia` in flight, so a resume doesn't send it again (SDK.md §14). */
+    private var setMediaCleared = false
 
     private var match: Match? = null
     private var choice: Candidate<T>? = null
@@ -532,22 +534,27 @@ public class WatchParty<T> internal constructor(
         resumeWindow = null
         if (resumed && previous != null) participantEvents(previous, joined.room)
         // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
-        if (!resumed || joined.room.epoch != epoch || joined.media != media) {
-            // The new epoch answers the `setMedia` in flight and is checked against it; a waiting one is in flight
-            // next, sent after the status (SDK.md §10.2).
-            val waiting = takeWaitingSetMedia()
-            pendingSetMedia = waiting?.text
-            newEpoch(joined.room.epoch, joined.media)
-            if (waiting != null) own = waiting.own
+        val starts = !resumed || joined.room.epoch != epoch || joined.media != media
+        // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
+        // reached the room, or a clear followed it: the host sends it again unless a clear followed, and a waiting one
+        // keeps waiting; else both are given up (SDK.md §10.2, §14). Either goes out after the status.
+        var next: SetMediaCall<T>? = null
+        if (pendingSetMedia != null) {
+            val hosting = joined.room.participants.any { it.peerId == joined.peerId && it.host }
+            if (starts && joined.media != null && joined.media == own?.media) {
+                next = takeWaitingSetMedia()
+                pendingSetMedia = next?.text
+            } else if (!hosting || setMediaCleared) {
+                pendingSetMedia = null
+                waitingSetMedia = null
+            }
         }
-        // A `setMedia` still in flight never reached the room: as host the party sends it again after the status, and
-        // a waiting one keeps waiting; else it gives both up (SDK.md §14).
-        val resend = pendingSetMedia?.takeIf { joined.room.participants.any { it.peerId == joined.peerId && it.host } }
-        if (resend == null && pendingSetMedia != null) {
-            pendingSetMedia = null
-            waitingSetMedia = null
-            rebind()
+        if (starts) newEpoch(joined.room.epoch, joined.media) else rebind()
+        if (next != null) {
+            own = next.own
+            setMediaCleared = false
         }
+        val resend = pendingSetMedia
         lastStatus = null
         lastStatusAtMs = null
         statusTimer?.cancel()
@@ -599,9 +606,12 @@ public class WatchParty<T> internal constructor(
         }
         room = next
         if (starts) {
-            // The new epoch answers the `setMedia` in flight and is checked against it before a waiting one goes out.
-            val waiting = takeWaitingSetMedia()
-            pendingSetMedia = waiting?.text
+            // Only an epoch of this party's own `setMedia` answers the one in flight: a clear's has null media, another
+            // host's their action. It is checked against the descriptor in flight before a waiting one goes out.
+            val answers = pendingSetMedia != null && message.media != null &&
+                message.action?.kind == "media" && message.action.by == peerId
+            val waiting = if (answers) takeWaitingSetMedia() else null
+            if (answers) pendingSetMedia = waiting?.text
             newEpoch(next.epoch, message.media)
             waiting?.let(::sendSetMedia)
         }
@@ -1437,6 +1447,8 @@ public class WatchParty<T> internal constructor(
         requireMember()
         requireHost()
         waitingSetMedia = null
+        // A resume then doesn't send the one in flight again (SDK.md §14).
+        if (pendingSetMedia != null) setMediaCleared = true
         send(Out.clearMedia())
     }
 
@@ -1444,6 +1456,7 @@ public class WatchParty<T> internal constructor(
     private fun sendSetMedia(call: SetMediaCall<T>) {
         own = call.own
         pendingSetMedia = call.text
+        setMediaCleared = false
         send(call.text)
     }
 
@@ -1735,6 +1748,7 @@ public class WatchParty<T> internal constructor(
         ownEpoch = false
         pendingSetMedia = null
         waitingSetMedia = null
+        setMediaCleared = false
         match = null
         choice = null
         mismatch = null

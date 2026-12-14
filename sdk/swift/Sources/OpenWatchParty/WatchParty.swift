@@ -145,6 +145,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private var pendingSetMedia: String?
     /// The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2).
     private var waitingSetMedia: SetMediaCall?
+    /// A `clearMedia` followed the `setMedia` in flight, so a resume doesn't send it again (SDK.md §14).
+    private var setMediaCleared = false
 
     private var match: Match?
     private var choice: Candidate<Ref>?
@@ -552,23 +554,33 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         case let (received?, had?): received.sameDescriptor(as: had)
         default: false
         }
-        if !resumed || joined.room.epoch != epoch || !sameMedia {
-            // The new epoch answers the `setMedia` in flight and is checked against it; a waiting one is in flight
-            // next, sent after the status (SDK.md §10.2).
-            let waiting = takeWaitingSetMedia()
-            pendingSetMedia = waiting?.text
-            newEpoch(joined.room.epoch, joined.media)
-            if let waiting { own = waiting.own }
+        let starts = !resumed || joined.room.epoch != epoch || !sameMedia
+        // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
+        // reached the room, or a clear followed it: the host sends it again unless a clear followed, and a waiting one
+        // keeps waiting; else both are given up (SDK.md §10.2, §14). Either goes out after the status.
+        var next: SetMediaCall?
+        if pendingSetMedia != nil {
+            let isHost = joined.room.participants.contains { $0.peerId == joined.peerId && $0.host }
+            var answered = false
+            if starts, let received = joined.media, let own { answered = received.sameDescriptor(as: own.media) }
+            if answered {
+                next = takeWaitingSetMedia()
+                pendingSetMedia = next?.text
+            } else if !isHost || setMediaCleared {
+                pendingSetMedia = nil
+                waitingSetMedia = nil
+            }
         }
-        // A `setMedia` still in flight never reached the room: as host the party sends it again after the status, and
-        // a waiting one keeps waiting; else it gives both up (SDK.md §14).
-        let isHost = joined.room.participants.contains { $0.peerId == joined.peerId && $0.host }
-        let resend = isHost ? pendingSetMedia : nil
-        if resend == nil && pendingSetMedia != nil {
-            pendingSetMedia = nil
-            waitingSetMedia = nil
+        if starts {
+            newEpoch(joined.room.epoch, joined.media)
+        } else {
             rebind()
         }
+        if let next {
+            own = next.own
+            setMediaCleared = false
+        }
+        let resend = pendingSetMedia
         lastStatus = nil
         lastStatusAtMs = nil
         statusTimer?.cancel()
@@ -617,9 +629,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         }
         room = next
         if let newMedia {
-            // The new epoch answers the `setMedia` in flight and is checked against it before a waiting one goes out.
-            let waiting = takeWaitingSetMedia()
-            pendingSetMedia = waiting?.text
+            // Only an epoch of this party's own `setMedia` answers the one in flight: a clear's has null media, another
+            // host's their action. It is checked against the descriptor in flight before a waiting one goes out.
+            let answers = pendingSetMedia != nil && newMedia != nil && action?.kind == "media" && action?.by == peerId
+            let waiting = answers ? takeWaitingSetMedia() : nil
+            if answers { pendingSetMedia = waiting?.text }
             newEpoch(next.epoch, newMedia)
             if let waiting { sendSetMedia(waiting) }
         }
@@ -1410,6 +1424,8 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         try requireMember()
         try requireHost()
         waitingSetMedia = nil
+        // A resume then doesn't send the one in flight again (SDK.md §14).
+        if pendingSetMedia != nil { setMediaCleared = true }
         send(Out.clearMedia())
     }
 
@@ -1417,6 +1433,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     private func sendSetMedia(_ call: SetMediaCall) {
         own = call.own
         pendingSetMedia = call.text
+        setMediaCleared = false
         send(call.text)
     }
 
@@ -1702,6 +1719,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         ownEpoch = false
         pendingSetMedia = nil
         waitingSetMedia = nil
+        setMediaCleared = false
         match = nil
         choice = nil
         mismatch = nil

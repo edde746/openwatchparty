@@ -52,7 +52,7 @@ struct PlayerTests {
         a.refusal = refusal
         s.socket.reply(snapshot(rev: 3, phase: "playing", atMs: s.relayNow))
         await s.clock.run()
-        #expect((s.events.single as? PlayBlockedEvent)?.error as? Refusal == refusal)
+        #expect((s.events.filter { $0 is PlayBlockedEvent }.single as? PlayBlockedEvent)?.error as? Refusal == refusal)
     }
 
     @Test func aPlayThatThrowsACancellationOfItsOwnRefusedToStart() async throws {
@@ -62,7 +62,7 @@ struct PlayerTests {
         s.socket.reply(snapshot(rev: 3, phase: "playing", atMs: s.relayNow))
         await s.clock.run()
         #expect(s.state.player == .loading)
-        #expect(s.events.single is PlayBlockedEvent)
+        #expect(s.events.filter { $0 is PlayBlockedEvent }.count == 1)
         await s.clock.advance(by: 600)
         #expect(a.log.filter { $0 == "play" }.count == 2, "the lane goes on: \(a.log)")
     }

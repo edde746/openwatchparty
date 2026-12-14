@@ -543,7 +543,9 @@ func boundSession(_ player: TestPlayer) async throws -> Session {
     let s = try await joinedSession(host: true)
     try s.party.setMedia(movie, ref: "heat.mkv")
     _ = try await s.socket.next("setMedia")
-    s.socket.reply(snapshot(rev: 2, phase: "paused").with(["media": movie.toJSON()]))
+    // The relay's epoch for this party's own setMedia carries its `media` action, which answers it (SDK.md §10.2).
+    let action: JSONValue = ["kind": "media", "by": "p2"]
+    s.socket.reply(snapshot(rev: 2, phase: "paused").with(["media": movie.toJSON(), "action": action]))
     await s.clock.run()
     s.party.attachPlayer(player, ref: "heat.mkv")
     await s.clock.run()

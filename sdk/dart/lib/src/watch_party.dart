@@ -124,6 +124,9 @@ final class WatchParty<T> {
 
   /// The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2).
   _SetMedia<T>? _waitingSetMedia;
+
+  /// A `clearMedia` followed the `setMedia` in flight, so a resume doesn't send it again (SDK.md §14).
+  var _setMediaCleared = false;
   Timer? _ticker;
 
   // Matching. [_matchGen] changes whenever matching is cancelled.
@@ -468,28 +471,35 @@ final class WatchParty<T> {
     // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
     final newEpoch = !resumed || joined.room.epoch != _epoch || joined.media != _media;
     _epoch = joined.room.epoch;
-    if (newEpoch) {
-      // The new epoch answers the `setMedia` in flight and is checked against it; a waiting one is in flight next,
-      // sent after the status (SDK.md §10.2).
-      final waiting = _takeWaitingSetMedia();
-      _pendingSetMedia = waiting?.message;
-      _newEpoch(joined.media);
-      if (waiting != null) _own = (media: waiting.media, ref: waiting.ref);
+    // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
+    // reached the room, or a clear followed it: the host sends it again unless a clear followed, and a waiting one
+    // keeps waiting; else both are dropped (SDK.md §10.2, §14). Either goes out after the status.
+    _SetMedia<T>? next;
+    if (_pendingSetMedia != null) {
+      final hosting = joined.room.participant(joined.peerId)?.host ?? false;
+      if (newEpoch && joined.media != null && joined.media == _own?.media) {
+        next = _takeWaitingSetMedia();
+        _pendingSetMedia = next?.message;
+      } else if (!hosting || _setMediaCleared) {
+        _pendingSetMedia = null;
+        _waitingSetMedia = null;
+      }
     }
-    // A `setMedia` still in flight after a same-epoch resume never reached the room (SDK.md §14): as host the party
-    // sends it again after the status, and a waiting one keeps waiting; else both are dropped.
-    final pending = _pendingSetMedia;
-    final hosting = joined.room.participant(joined.peerId)?.host ?? false;
-    if (pending != null && !hosting) {
-      _pendingSetMedia = null;
-      _waitingSetMedia = null;
+    if (newEpoch) {
+      _newEpoch(joined.media);
+    } else {
       _rebind();
     }
+    if (next != null) {
+      _own = (media: next.media, ref: next.ref);
+      _setMediaCleared = false;
+    }
+    final send = _pendingSetMedia;
     _participantEvents(previous, joined.room);
     _relays.connected();
     _step();
     _refresh();
-    if (pending != null && hosting) conn.send(pending);
+    if (send != null) conn.send(send);
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -539,9 +549,12 @@ final class WatchParty<T> {
     }
     if (newEpoch != null) {
       _epoch = room.epoch;
-      // The new epoch answers the `setMedia` in flight and is checked against it before a waiting one goes out.
-      final waiting = _takeWaitingSetMedia();
-      _pendingSetMedia = waiting?.message;
+      // Only an epoch of this party's own `setMedia` answers the one in flight: a clear's has null media, another
+      // host's their action. It is checked against the descriptor in flight before a waiting one goes out.
+      final answers =
+          _pendingSetMedia != null && newEpoch.media != null && action?.kind == 'media' && action?.by == _peerId;
+      final waiting = answers ? _takeWaitingSetMedia() : null;
+      if (answers) _pendingSetMedia = waiting?.message;
       _newEpoch(newEpoch.media);
       if (waiting != null) _sendSetMedia(waiting);
     }
@@ -1489,6 +1502,8 @@ final class WatchParty<T> {
   void clearMedia() {
     _checkHost();
     _waitingSetMedia = null;
+    // A resume then doesn't send the one in flight again (SDK.md §14).
+    if (_pendingSetMedia != null) _setMediaCleared = true;
     _send({'type': 'clearMedia'});
   }
 
@@ -1496,6 +1511,7 @@ final class WatchParty<T> {
   void _sendSetMedia(_SetMedia<T> call) {
     _own = (media: call.media, ref: call.ref);
     _pendingSetMedia = call.message;
+    _setMediaCleared = false;
     _send(call.message);
   }
 
@@ -1683,6 +1699,7 @@ final class WatchParty<T> {
     _own = null;
     _pendingSetMedia = null;
     _waitingSetMedia = null;
+    _setMediaCleared = false;
     _media = null;
     _match = null;
     _choice = null;

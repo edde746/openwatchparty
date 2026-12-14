@@ -285,9 +285,15 @@ class PartyTest {
         return JsonObject(roomMessage(rev, *peers) + fields + listOfNotNull(media?.let { "media" to it }))
     }
 
-    /** The `room` (rev [rev]) that starts [epoch] with [media], paused at 0. */
-    private fun newEpoch(rev: Long, epoch: Long, media: Media, host: Boolean = false): JsonObject =
-        snapshot(rev, "paused", host, epoch = epoch, media = media.toJson())
+    /**
+     * The `room` (rev [rev]) that starts [epoch] with [media], paused at 0. As [host], the epoch is this party's own
+     * `setMedia`, so it carries this party's `media` action, which answers that `setMedia` (SDK.md §10.2).
+     */
+    private fun newEpoch(rev: Long, epoch: Long, media: Media, host: Boolean = false): JsonObject {
+        val room = snapshot(rev, "paused", host, epoch = epoch, media = media.toJson())
+        if (!host) return room
+        return JsonObject(room + ("action" to buildJsonObject { put("kind", "media"); put("by", "p2") }))
+    }
 
     /** Relay time: the fake relay answers pings at once with local time + 1 000 000. */
     private fun TestScope.relayNow(): Long = testScheduler.currentTime + 1_000_000
@@ -495,7 +501,7 @@ class PartyTest {
         a.refusal = refusal
         s.socket.reply(snapshot(rev = 3, phase = "playing", atMs = relayNow()))
         runCurrent()
-        assertSame(refusal, assertIs<PartyEvent.PlayBlocked>(s.events.single()).error)
+        assertSame(refusal, s.events.filterIsInstance<PartyEvent.PlayBlocked>().single().error)
     }
 
     @Test
@@ -506,7 +512,7 @@ class PartyTest {
         s.socket.reply(snapshot(rev = 3, phase = "playing", atMs = relayNow()))
         runCurrent()
         assertEquals(PlayerState.LOADING, s.party.state.value.player)
-        assertIs<PartyEvent.PlayBlocked>(s.events.single())
+        s.events.filterIsInstance<PartyEvent.PlayBlocked>().single()
         advanceTimeBy(600)
         assertEquals(2, a.log.count { it == "play" }, "the lane goes on: ${a.log}")
     }

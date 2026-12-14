@@ -162,6 +162,8 @@ export class WatchParty<T = unknown> {
   #pendingSetMedia = false;
   /** The latest `setMedia` called while one was in flight, sent once that is answered (SDK.md §10.2). */
   #waitingSetMedia: OwnMedia<T> | null = null;
+  /** A `clearMedia` followed the setMedia in flight, so a resume doesn't send it again (SDK.md §14). */
+  #setMediaCleared = false;
   #reconnect: Reconnect | null = null;
 
   // Matching.
@@ -654,6 +656,8 @@ export class WatchParty<T = unknown> {
     this.#member();
     this.#needHost();
     this.#waitingSetMedia = null;
+    // A resume then doesn't send the one in flight again (SDK.md §14).
+    if (this.#pendingSetMedia) this.#setMediaCleared = true;
     this.#link!.send({ type: "clearMedia" });
   }
 
@@ -895,22 +899,24 @@ export class WatchParty<T = unknown> {
     // A relay restored from an older state can reuse the epoch number for other media, null included (SDK.md §14).
     const had = this.#media;
     const sameMedia = joined.media === null || had === null ? joined.media === had : mediaEquals(joined.media, had);
-    if (!resumed || joined.room.epoch !== this.#epoch || !sameMedia) {
+    const newEpoch = !resumed || joined.room.epoch !== this.#epoch || !sameMedia;
+    const own = this.#pendingSetMedia ? this.#own : null;
+    if (own !== null) {
+      // A new epoch with the descriptor in flight answers it; otherwise it never reached the room, or a clear followed
+      // it. The host sends it again after the status unless a clear followed, and a waiting one keeps waiting; else
+      // both are dropped (SDK.md §14).
+      const host = joined.room.participants.some((p) => p.peerId === joined.peerId && p.host);
+      if (newEpoch && joined.media !== null && mediaEquals(joined.media, own.media)) send = this.#takeWaitingSetMedia();
+      else if (host && !this.#setMediaCleared) send = own;
+      else this.#waitingSetMedia = null;
+      this.#pendingSetMedia = send !== null;
+    }
+    if (newEpoch) {
       this.#epoch = joined.room.epoch;
       this.#media = joined.media;
-      send = this.#takeWaitingSetMedia();
-      this.#pendingSetMedia = send !== null;
       this.#newEpoch();
-    } else if (this.#pendingSetMedia && this.#own !== null) {
-      // The setMedia in flight before the drop never reached the room (SDK.md §14): the host sends it again after the
-      // status, and a waiting one keeps waiting; anyone else drops both.
-      if (joined.room.participants.some((p) => p.peerId === joined.peerId && p.host)) {
-        send = this.#own;
-      } else {
-        this.#pendingSetMedia = false;
-        this.#waitingSetMedia = null;
-        this.#rebind();
-      }
+    } else {
+      this.#rebind();
     }
     this.#connection = "connected";
     this.#sent = null;
@@ -965,9 +971,11 @@ export class WatchParty<T = unknown> {
     if (media !== undefined) {
       this.#epoch = room.epoch;
       this.#media = media;
-      // The new epoch answers the setMedia in flight, and is checked against it before a waiting one goes out.
-      const send = this.#takeWaitingSetMedia();
-      this.#pendingSetMedia = send !== null;
+      // Only an epoch of this party's own setMedia answers the one in flight: a clear's has null media, another
+      // host's their action. It is checked against the descriptor in flight before a waiting one goes out.
+      const answers = this.#pendingSetMedia && media !== null && action?.kind === "media" && action.by === this.#peerId;
+      const send = answers ? this.#takeWaitingSetMedia() : null;
+      if (answers) this.#pendingSetMedia = send !== null;
       this.#newEpoch();
       if (send !== null) this.#sendSetMedia(send);
     }
@@ -1090,6 +1098,7 @@ export class WatchParty<T = unknown> {
   #sendSetMedia(call: OwnMedia<T>): void {
     this.#own = call;
     this.#pendingSetMedia = true;
+    this.#setMediaCleared = false;
     this.#link!.send({ type: "setMedia", media: call.media, positionMs: call.positionMs });
   }
 
@@ -1148,6 +1157,7 @@ export class WatchParty<T = unknown> {
     this.#isOwnMedia = false;
     this.#pendingSetMedia = false;
     this.#waitingSetMedia = null;
+    this.#setMediaCleared = false;
     this.#match = null;
     this.#choice = null;
     this.#mismatch = null;
