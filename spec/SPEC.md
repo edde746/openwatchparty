@@ -382,7 +382,7 @@ Every field is required unless marked `?`. Each message's section lists its fiel
 |`pause`|`positionMs`?|controllers|
 |`seek`|`positionMs`|controllers|
 |`rate`|`rate`|controllers|
-|`setMedia`|`media`, `positionMs`?|the host|
+|`setMedia`|`media`, `positionMs`?, `autoplay`?|the host|
 |`clearMedia`|—|the host|
 |`setControl`|`mode`|the host|
 |`transferHost`|`peerId`|the host|
@@ -532,7 +532,11 @@ Refusals, in order:
 1. `forbidden` when the sender is not a controller.
 2. `invalid_message` when the room has no media, which means `phase` is `idle`.
 
-In `paused`, the relay sets the action `play` by the sender (§9.1). The room then enters waiting at `positionMs` with timeout `waitMs` (15000), as §12.4 describes. In `playing` or `waiting`, nothing happens.
+What `play` does depends on the phase:
+
+- In `paused`, the relay sets the action `play` by the sender (§9.1). The room then enters waiting at `positionMs` with timeout `waitMs` (15000), as §12.4 describes.
+- In `waiting` with `autoplay` false, `autoplay` becomes true, and the relay sets the action `play` by the sender. The room keeps waiting, and it plays when it releases.
+- In `playing`, and in `waiting` with `autoplay` true, nothing happens.
 
 ### 7.7 `pause`
 
@@ -595,6 +599,7 @@ In `paused` and `waiting`, only the rate changes, and it applies when playback s
 |---|---|---|
 |`media`|object|a media descriptor (§10), at most `maxMediaBytes` (4096) bytes as received|
 |`positionMs`?|int|≥ 0: where the new media starts, 0 by default|
+|`autoplay`?|boolean|whether the room plays once everyone is ready, true by default|
 
 A sender other than the host gets `forbidden`.
 
@@ -604,7 +609,10 @@ Otherwise, the message works in any phase. It has these effects, in order:
 2. The held seek of §12.8, if there is one, is dropped, and every exclusion of §12.7 is cleared.
 3. `positionMs` becomes `min(positionMs or 0, durationMs)`.
 4. The relay sets the action `media` by the sender.
-5. The room enters waiting at that position with timeout `mediaWaitMs` (30000). Every connected participant counts as `loading` until it reports `status` with the new epoch (§12.3).
+5. `autoplay` becomes the field's value, or true when the field is absent.
+6. The room enters waiting at that position with timeout `mediaWaitMs` (30000). Every connected participant counts as `loading` until it reports `status` with the new epoch (§12.3).
+
+With `autoplay` false, the room loads the media and then pauses at its position instead of playing, as §12.6 says. A controller starts it with `play`, before or after that release.
 
 As §8.3 says, the `room` this publishes carries the new `media`.
 
@@ -616,7 +624,7 @@ When the room has no media, nothing happens: there is no error and no snapshot. 
 
 1. `epoch` increases by 1, and the media becomes null.
 2. Every playback timer stops (§12.12), a held seek is dropped, and every exclusion is cleared.
-3. `phase` becomes `idle`, `positionMs` becomes 0 and `waitingOn` becomes empty. `rate` and `atMs` are unchanged.
+3. `phase` becomes `idle`, `positionMs` becomes 0, `waitingOn` becomes empty and `autoplay` becomes true. `rate` and `atMs` are unchanged.
 4. The relay sets the action `media` by the sender.
 
 As §8.3 says, the `room` this publishes carries `media` null.
@@ -777,6 +785,7 @@ The snapshot has two schemas: `snapshot.schema.json` for the fields as they appe
   "control": "host",
   "locked": false,
   "waitingOn": [],
+  "autoplay": true,
   "participants": [
     {
       "peerId": "p1", "name": "Edde", "client": "Example/1.31.0", "host": true, "connected": true,
@@ -787,7 +796,7 @@ The snapshot has two schemas: `snapshot.schema.json` for the fields as they appe
 }
 ```
 
-Every field below is always present. A `room` message adds `action` and `media`, as §8.2 shows. A relay that predates `holdRev` omits it, as §4 allows.
+Every field below is always present. A `room` message adds `action` and `media`, as §8.2 shows. A relay that predates `holdRev` or `autoplay` omits that field, as §4 allows. A client reads a missing `autoplay` as true, which is how such a relay behaves.
 
 |field|type|rule|
 |---|---|---|
@@ -795,13 +804,14 @@ Every field below is always present. A `room` message adds `action` and `media`,
 |`code`|string|the room code, upper case|
 |`epoch`|int|≥ 0, increased by 1 on every `setMedia` and every effective `clearMedia`|
 |`holdRev`|int|≥ 0: the hold revision of §12.3|
-|`phase`|string|`idle` (no media), `paused`, `waiting` (will play once the barrier releases) or `playing`|
+|`phase`|string|`idle` (no media), `paused`, `waiting` (holds until the barrier releases) or `playing`|
 |`positionMs`|int|0 ≤ positionMs ≤ the media's `durationMs`, so at most 604800000, and 0 in `idle`|
 |`atMs`|int|≥ 0, in relay time. In `playing`, the moment playback runs from `positionMs`. Clients ignore it in other phases.|
 |`rate`|number|`minRate` ≤ rate ≤ `maxRate`|
 |`control`|string|`host` or `everyone`|
 |`locked`|boolean||
 |`waitingOn`|array of strings|peer IDs the barrier waits for, in join order, and empty except in `waiting`|
+|`autoplay`|boolean|false from a `setMedia` with `autoplay` false until the room leaves `waiting` or gets a `play`, and true otherwise, as §12.6 says|
 |`participants`|array|every participant, connected or not, in join order, and never empty|
 |`participants[].peerId`|string|§11.1|
 |`participants[].name`|string|§6.3|
@@ -823,7 +833,7 @@ An action says who caused a change, so that apps can show it, for example in a t
 
 |kind|set by|`by`|
 |---|---|---|
-|`play`|`play` from `paused`|the sender|
+|`play`|`play` from `paused`, or from `waiting` with `autoplay` false|the sender|
 |`pause`|`pause` from `playing` or `waiting`|the sender|
 |`seek`|an applied `seek`|the seek's sender|
 |`rate`|`rate`|the sender|
@@ -867,6 +877,7 @@ A new room starts with these values:
 |`control`|`host`|
 |`locked`|false|
 |`waitingOn`|empty|
+|`autoplay`|true|
 
 It has one participant, the creator, with `host` true, `connected` true, `player` `idle`, `match` null and `offsetMs` 0.
 
@@ -1055,10 +1066,10 @@ A room is in one of four phases:
 |---|---|
 |`idle`|There is no media. `play`, `pause`, `seek` and `rate` from a controller get `invalid_message`.|
 |`paused`|The position holds at `positionMs`.|
-|`waiting`|The position holds at `positionMs` while the barrier waits for `waitingOn`.|
+|`waiting`|The position holds at `positionMs` while the barrier waits for `waitingOn`. When it releases, the room plays, or pauses when `autoplay` is false.|
 |`playing`|The position advances from `positionMs` at `atMs` with `rate`.|
 
-*Pausing* at `p` stops every playback timer (§12.12) and sets `phase` to `paused`, `positionMs` to `p` and `waitingOn` to empty, increasing `holdRev` as §12.3 says. It leaves `atMs` and `rate` unchanged.
+*Pausing* at `p` stops every playback timer (§12.12) and sets `phase` to `paused`, `positionMs` to `p`, `waitingOn` to empty and `autoplay` to true, increasing `holdRev` as §12.3 says. It leaves `atMs` and `rate` unchanged.
 
 ### 12.2 Position
 
@@ -1101,6 +1112,8 @@ To enter waiting at `p` with timeout `T`, the relay works in this order:
 5. The barrier timer of §12.7 starts with `T`.
 6. If `waitingOn` is empty, the room releases at once (§12.6).
 
+Entering waiting leaves `autoplay` as it is. So a `seek` during a wait with `autoplay` false keeps it false, and the room still pauses when it releases.
+
 ### 12.5 Peer-event rules
 
 These rules run after every `status`, disconnect (§11.5) and removal (§11.6). They run in this order:
@@ -1118,12 +1131,15 @@ These rules run only after these events. They do not run after commands, `join`,
 To release, the relay works in this order:
 
 1. The barrier and stall release timers stop.
-2. `phase` becomes `playing`, and `waitingOn` becomes empty.
-3. `atMs` becomes `now + clamp(floor(startDelayRttFactor × maxRtt), startDelayMinMs, startDelayMaxMs)`. With the public values, that is `now + clamp(floor(1.5 × maxRtt), 750, 2000)`.
-4. No action is set.
-5. The end-of-media timer is scheduled (§12.11).
+2. If `autoplay` is false, the room pauses at `positionMs` (§12.1) without setting an action, and the release ends here.
+3. `phase` becomes `playing`, and `waitingOn` becomes empty.
+4. `atMs` becomes `now + clamp(floor(startDelayRttFactor × maxRtt), startDelayMinMs, startDelayMaxMs)`. With the public values, that is `now + clamp(floor(1.5 × maxRtt), 750, 2000)`.
+5. No action is set.
+6. The end-of-media timer is scheduled (§12.11).
 
 `maxRtt` is the highest `rttMs` reported by a counted participant. A counted participant that never reported one counts with `defaultRttMs` (500). When no participant is counted, `maxRtt` is `defaultRttMs`.
+
+A release that pauses keeps `positionMs` and `holdRev`, so each `ready` sent for the wait still counts. A `play` after it therefore releases at once when every counted participant is still ready (§12.3, §12.4).
 
 ### 12.7 Barrier timeout and exclusion
 
@@ -1286,7 +1302,7 @@ On start, the relay restores every room whose maximum age has not passed:
 - The room is `paused` at the persisted position, except that an idle room stays `idle`.
 - `waitingOn` is empty, and `atMs` is the restore time.
 - `rev` continues from the persisted value.
-- `holdRev` is 0.
+- `holdRev` is 0, and `autoplay` is true.
 - Participants are disconnected, with `player` `idle`, and their tokens work.
 
 After a crash, the state can be up to 5 s old. `rev` can then go back, which §9.2 covers, and a room that was playing restores a position at most 5 s old.

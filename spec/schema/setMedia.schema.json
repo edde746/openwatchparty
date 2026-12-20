@@ -17,6 +17,10 @@
     },
     "positionMs": {
       "$ref": "common.schema.json#/$defs/nonNegInt"
+    },
+    "autoplay": {
+      "description": "SPEC.md §7.10: whether the room plays once everyone is ready, true by default.",
+      "type": "boolean"
     }
   }
 }

@@ -127,13 +127,17 @@ public struct Room: Hashable, Sendable {
     public let locked: Bool
     /// The peer IDs the barrier waits for.
     public let waitingOn: [String]
+    /// False while the room waits to load media that starts paused: once everyone is ready it pauses instead of
+    /// playing. True when the snapshot leaves it out.
+    public let autoplay: Bool
     /// Every participant, connected or not, in join order.
     public let participants: [Participant]
 
     /// The snapshot of a `room` or of `joined.room`; nil when it is malformed (SDK.md §8, `snapshot.schema.json`): a
     /// member missing or of the wrong type, an int out of range, `rate` outside 0.5–2.0, an unknown value of a closed
     /// enum, a bad peer ID, `name` or `client`, other than exactly one host, a repeated peer ID in `waitingOn` or a
-    /// non-empty one outside `waiting`, or an `idle` room away from position 0. Unknown members are ignored.
+    /// non-empty one outside `waiting`, an `autoplay` false outside `waiting`, or an `idle` room away from position 0.
+    /// A missing `autoplay` is true. Unknown members are ignored.
     init?(json: JSON?) {
         guard let o = json?.object,
               let phase = o["phase"]?.string.flatMap(Phase.init(rawValue:)),
@@ -160,15 +164,21 @@ public struct Room: Hashable, Sendable {
               let rate = o["rate"]?.number, rate >= Owp.minRate, rate <= Owp.maxRate,
               let control = o["control"]?.string.flatMap(Control.init(rawValue:)),
               let locked = o["locked"]?.bool else { return nil }
+        var autoplay = true
+        if let a = o["autoplay"] {
+            guard let b = a.bool, b || phase == .waiting else { return nil }
+            autoplay = b
+        }
         self.init(
             rev: rev, code: code, epoch: epoch, phase: phase, positionMs: positionMs, atMs: atMs, rate: rate,
-            control: control, locked: locked, waitingOn: waitingOn, participants: participants
+            control: control, locked: locked, waitingOn: waitingOn, autoplay: autoplay,
+            participants: participants
         )
     }
 
     init(
         rev: Int64, code: String, epoch: Int64, phase: Phase, positionMs: Int64, atMs: Int64, rate: Double,
-        control: Control, locked: Bool, waitingOn: [String], participants: [Participant]
+        control: Control, locked: Bool, waitingOn: [String], autoplay: Bool, participants: [Participant]
     ) {
         self.rev = rev
         self.code = code
@@ -180,6 +190,7 @@ public struct Room: Hashable, Sendable {
         self.control = control
         self.locked = locked
         self.waitingOn = waitingOn
+        self.autoplay = autoplay
         self.participants = participants
     }
 

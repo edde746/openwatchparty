@@ -198,7 +198,7 @@ Only the host may use these.
 
 | Member | What it does |
 |---|---|
-| `setMedia(media: Media, ref: T, positionMs?: number): void` | Shares a title, with `ref` for your own file of it. |
+| `setMedia(media: Media, ref: T, positionMs?: number, autoplay?: boolean): void` | Shares a title, with `ref` for your own file of it. |
 | `clearMedia(): void` | Stops the media. |
 | `setControl(mode: Control): void` | Sets who may play, pause, seek and set the rate. |
 | `transferHost(peerId: string): void` | Makes another participant the host. |
@@ -292,7 +292,7 @@ When the player refuses to start, `play` throws. The common case is a browser bl
 
 Call `attachPlayer(player, ref)` each time you open a file. Call it again after the party ends with an `ended` event, because the end releases the player.
 
-As host, you can call `setMedia` and attach in either order. If a `setMedia` is lost to a dropped connection, the SDK sends it again after the resume, as long as the party is still host.
+As host, you can call `setMedia` and attach in either order. Pass `autoplay` false to start the media paused: the room loads it at `positionMs`, then pauses there instead of playing. `room.autoplay` is false while such a room waits. If a `setMedia` is lost to a dropped connection, the SDK sends it again after the resume, as long as the party is still host.
 
 Call `detachPlayer` when the user leaves the player or the app goes to the background. Await it, or `close()`, before you dispose of a player.
 

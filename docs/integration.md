@@ -1120,6 +1120,7 @@ As host, your app shares the media that everyone watches. It describes the file 
 ### Sending the media
 
 - Call `setMedia(media, ref)` for the file you will play. The optional start `positionMs` is a position in that file.
+- By default, the room plays the new media as soon as everyone has loaded it. Pass `autoplay` false to have the room load it and then wait paused, so that a controller starts it with `play` once everyone is ready. Keep the default for "up next", where people expect the next episode to carry on.
 - Once the file is open, you can call `setMedia` and `attachPlayer` in either order.
 - Both calls take the same `ref`. In TypeScript that means the same object. In Swift it means an equal value, because refs compare with `==`.
 - `clearMedia()` stops the media for everyone.
@@ -1156,7 +1157,7 @@ const media: Media = {
   ext: { "com.example.player": { item: "4711" } },
 };
 const problem = checkMedia(media); // null when the relay accepts it, else the first broken rule
-if (problem === null) party.setMedia(media, item); // or setMedia(media, item, positionMs)
+if (problem === null) party.setMedia(media, item); // or setMedia(media, item, positionMs, autoplay)
 ```
 
 Dart:
@@ -1173,7 +1174,7 @@ final media = Media(
   ext: {'com.example.player': {'item': '4711'}},
 );
 final problem = checkMedia(media); // null when the relay accepts it, else the first broken rule
-if (problem == null) party.setMedia(media, item); // or setMedia(media, item, positionMs: ms)
+if (problem == null) party.setMedia(media, item); // or setMedia(media, item, positionMs: ms, autoplay: false)
 ```
 
 Kotlin:
@@ -1190,7 +1191,7 @@ val media = Media(
     ext = buildJsonObject { putJsonObject("com.example.player") { put("item", "4711") } },
 )
 val problem = checkMedia(media) // null when the relay accepts it, else the first broken rule
-if (problem == null) party.setMedia(media, ref = item) // positionMs = 0 by default
+if (problem == null) party.setMedia(media, ref = item) // positionMs = 0 and autoplay = true by default
 ```
 
 Swift:
@@ -1207,7 +1208,7 @@ let media = Media(
     ext: ["com.example.player": ["item": "4711"]]
 )
 let problem = checkMedia(media) // nil when the relay accepts it, else the first broken rule
-if problem == nil { try party.setMedia(media, ref: item) } // positionMs: 0 by default
+if problem == nil { try party.setMedia(media, ref: item) } // positionMs: 0 and autoplay: true by default
 ```
 
 ## 6. Guest flow, matching and the offset

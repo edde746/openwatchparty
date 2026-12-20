@@ -131,6 +131,7 @@ type Room struct {
 	control         string
 	locked          bool
 	waitingOn       []*participant
+	autoplay        bool           // false only while a wait started by setMedia with autoplay false holds (SPEC.md §12.6); not persisted
 	participants    []*participant // join order
 	host            *participant
 	hostAbsentSince int64 // relay time the host lost its connection; meaningful while host.conn == nil
@@ -151,7 +152,7 @@ type Room struct {
 
 func newRoom(s *Server, code string, now int64) *Room {
 	return &Room{srv: s, code: code, createdAt: time.Now(), phase: phaseIdle, rate: 1, control: controlHost,
-		atMs: now, lastSeekAt: math.MinInt64 / 2}
+		autoplay: true, atMs: now, lastSeekAt: math.MinInt64 / 2}
 }
 
 // set assigns a snapshot field and marks the room dirty if the value changed.
@@ -251,7 +252,7 @@ func (r *Room) snapshot() *snapshot {
 	s := &snapshot{
 		Rev: r.rev, Code: r.code, Epoch: r.epoch, HoldRev: r.holdRev, Phase: r.phase, PositionMs: r.positionMs,
 		AtMs: r.atMs, Rate: r.rate, Control: r.control, Locked: r.locked,
-		WaitingOn:    make([]string, len(r.waitingOn)),
+		WaitingOn: make([]string, len(r.waitingOn)), Autoplay: r.autoplay,
 		Participants: make([]participantView, len(r.participants)),
 	}
 	for i, p := range r.waitingOn {
@@ -460,6 +461,9 @@ func (r *Room) playback(p *participant, cmd *command, now int64) {
 		if r.phase == phasePaused {
 			r.act("play", p.peerID)
 			r.enterWaiting(r.positionMs, waitMs, now, false)
+		} else if r.phase == phaseWaiting && !r.autoplay {
+			set(r, &r.autoplay, true)
+			r.act("play", p.peerID)
 		}
 	case "pause":
 		if r.phase == phasePaused {
@@ -526,6 +530,7 @@ func (r *Room) hostCommand(p *participant, cmd *command, now int64) *relayError 
 		r.media, r.durationMs, r.newEpoch = cmd.media, cmd.durationMs, true
 		r.clearExclusions()
 		r.act("media", p.peerID)
+		set(r, &r.autoplay, cmd.autoplay)
 		r.enterWaiting(min(cmd.positionMs, r.durationMs), mediaWaitMs, now, false)
 	case "clearMedia":
 		if r.media == nil {
@@ -539,6 +544,7 @@ func (r *Room) hostCommand(p *participant, cmd *command, now int64) *relayError 
 		set(r, &r.phase, phaseIdle)
 		set(r, &r.positionMs, 0)
 		r.setWaitingOn(nil)
+		set(r, &r.autoplay, true)
 		r.stallWait = false
 		r.act("media", p.peerID)
 	case "setControl":
@@ -698,6 +704,10 @@ func (r *Room) barrierTimeout(now int64) {
 func (r *Room) release(now int64) {
 	r.barrier.stop()
 	r.stallRelease.stop()
+	if !r.autoplay {
+		r.pauseAt(r.positionMs)
+		return
+	}
 	r.stallWait = false
 	set(r, &r.phase, phasePlaying)
 	r.setWaitingOn(nil)
@@ -725,6 +735,7 @@ func (r *Room) pauseAt(pos int64) {
 	r.stallWait = false
 	r.holdAt(phasePaused, pos)
 	r.setWaitingOn(nil)
+	set(r, &r.autoplay, true)
 }
 
 // holdAt sets the room to hold in phase at pos. A new hold point, entered from playing or idle or at another

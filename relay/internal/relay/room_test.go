@@ -18,7 +18,7 @@ func TestCreateAndJoin(t *testing.T) {
 	r := host.last
 	if !validCode(host.code) || r["code"] != host.code || num(r, "rev") != 1 || r["phase"] != "idle" ||
 		num(r, "epoch") != 0 || hasKey(r, "action") || hasKey(r, "media") || len(waitingOn(r)) != 0 ||
-		hostOf(r) != host.peerID {
+		hostOf(r) != host.peerID || r["autoplay"] != true {
 		t.Fatalf("new room: %v", r)
 	}
 	member.join(strings.ToLower(host.code), "Member") // codes are case-insensitive
@@ -199,6 +199,100 @@ func TestBarrierTimeoutExcludes(t *testing.T) {
 	}
 }
 
+// startPaused sends setMedia with autoplay false to a room with a host and one member, both loading, and
+// returns the snapshot that carries the media.
+func startPaused(t *testing.T, tr *testRelay, positionMs int) (host, member *client, r msg) {
+	t.Helper()
+	host, member = tr.dial(), tr.dial()
+	host.create("Host", "Test/1.0")
+	member.join(host.code, "Member")
+	host.send(msg{"type": "setMedia", "media": json.RawMessage(movie), "positionMs": positionMs, "autoplay": false})
+	r = host.expectMedia()
+	if r["phase"] != "waiting" || r["autoplay"] != false || actionKind(r) != "media" {
+		t.Fatalf("after setMedia with autoplay false: %v", r)
+	}
+	return host, member, r
+}
+
+// SPEC.md §12.6: with autoplay false the release pauses, and keeps holdRev, so a play releases at once.
+func TestAutoplayFalseReleasePauses(t *testing.T) {
+	tr := startRelay(t, testConfig())
+	host, member, r := startPaused(t, tr, 5000)
+	holdRev, atMs := num(r, "holdRev"), num(r, "atMs")
+	host.status(1, "ready")
+	member.status(1, "ready")
+	r = host.until("released", func(r msg) bool { return r["phase"] != "waiting" })
+	if r["phase"] != "paused" || num(r, "positionMs") != 5000 || hasKey(r, "action") || r["autoplay"] != true ||
+		num(r, "holdRev") != holdRev || num(r, "atMs") != atMs || len(waitingOn(r)) != 0 {
+		t.Fatalf("release with autoplay false: %v", r)
+	}
+	host.send(msg{"type": "play"})
+	if r = host.until("play", func(r msg) bool { return actionKind(r) == "play" }); r["phase"] != "playing" {
+		t.Fatalf("play after the paused release: %v", r)
+	}
+}
+
+// SPEC.md §7.6: a play during the wait makes the room play when it releases.
+func TestAutoplayFalsePlayDuringWait(t *testing.T) {
+	tr := startRelay(t, testConfig())
+	host, member, _ := startPaused(t, tr, 0)
+	member.send(msg{"type": "play"})
+	member.expectError(errForbidden)
+	host.send(msg{"type": "play"})
+	r := host.until("play", func(r msg) bool { return actionKind(r) == "play" })
+	if r["phase"] != "waiting" || r["autoplay"] != true {
+		t.Fatalf("play during the wait: %v", r)
+	}
+	host.send(msg{"type": "play"}) // autoplay true now: nothing happens
+	host.status(1, "ready")
+	member.status(1, "ready")
+	if r = host.until("released", func(r msg) bool { return r["phase"] != "waiting" }); r["phase"] != "playing" ||
+		hasKey(r, "action") {
+		t.Fatalf("release after the play: %v", r)
+	}
+}
+
+// SPEC.md §12.4: entering waiting again keeps autoplay false.
+func TestAutoplayFalseSeekDuringWait(t *testing.T) {
+	tr := startRelay(t, testConfig())
+	host, member, _ := startPaused(t, tr, 0)
+	host.send(msg{"type": "seek", "positionMs": 9000})
+	r := host.until("seek", func(r msg) bool { return actionKind(r) == "seek" })
+	if r["phase"] != "waiting" || r["autoplay"] != false || num(r, "positionMs") != 9000 {
+		t.Fatalf("seek during the wait: %v", r)
+	}
+	host.status(1, "ready")
+	member.status(1, "ready")
+	if r = host.until("released", func(r msg) bool { return r["phase"] != "waiting" }); r["phase"] != "paused" ||
+		num(r, "positionMs") != 9000 || r["autoplay"] != true {
+		t.Fatalf("release after the seek: %v", r)
+	}
+}
+
+// SPEC.md §12.1, §12.7: the barrier timeout excludes and then pauses; a pause sets autoplay true.
+func TestAutoplayFalseBarrierTimeoutAndPause(t *testing.T) {
+	cfg := testConfig()
+	cfg.TimerScale = 0.01 // mediaWaitMs 300, exclusionMs 600
+	tr := startRelay(t, cfg)
+	host, _, _ := startPaused(t, tr, 0)
+	host.status(1, "ready")
+	r := host.until("barrier timeout", func(r msg) bool { return r["phase"] != "waiting" })
+	if r["phase"] != "paused" || r["autoplay"] != true || hasKey(r, "action") {
+		t.Fatalf("barrier timeout with autoplay false: %v", r)
+	}
+	host.send(msg{"type": "play"}) // the member is excluded
+	if r = host.until("play", func(r msg) bool { return actionKind(r) == "play" }); r["phase"] != "playing" {
+		t.Fatalf("play with the member excluded: %v", r)
+	}
+
+	host.send(msg{"type": "setMedia", "media": json.RawMessage(movie), "autoplay": false})
+	host.expectMedia()
+	host.send(msg{"type": "pause"})
+	if r = host.until("paused", phase("paused")); r["autoplay"] != true || actionKind(r) != "pause" {
+		t.Fatalf("pause during the wait: %v", r)
+	}
+}
+
 func TestPauseKeepsNearbyPosition(t *testing.T) {
 	tr := startRelay(t, testConfig())
 	host, _ := playingRoom(t, tr) // at 1000, starting 750 ms from now
@@ -242,7 +336,7 @@ func TestClearMedia(t *testing.T) {
 	for _, c := range []*client{host, member} {
 		r := c.expectMedia()
 		if r["media"] != nil || r["phase"] != "idle" || num(r, "positionMs") != 0 || num(r, "epoch") != 2 ||
-			actionKind(r) != "media" {
+			actionKind(r) != "media" || r["autoplay"] != true {
 			t.Fatalf("room after clearMedia: %v", r)
 		}
 	}

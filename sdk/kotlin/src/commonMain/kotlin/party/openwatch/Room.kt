@@ -166,6 +166,8 @@ public data class Room(
     val waitingOn: List<String>,
     /** Every participant, connected or not, in join order. */
     val participants: List<Participant>,
+    /** False when the room pauses instead of playing once [waitingOn] empties (SPEC.md §9.1); true otherwise. */
+    val autoplay: Boolean = true,
 ) {
     internal companion object {
         private val PEER_ID = Regex("^[A-Za-z0-9_-]{1,16}$")
@@ -175,7 +177,8 @@ public data class Room(
          * a member missing or of the wrong type, an int out of range (`positionMs` above 604800000, an `offsetMs`
          * beyond 604800000 either way), `rate` outside 0.5–2.0, an unknown value of a closed enum, a bad peer ID,
          * `name` or `client`, other than exactly one host, a repeated peer ID in `waitingOn` or a non-empty one outside
-         * `waiting`, or an `idle` room away from position 0. Unknown members are ignored.
+         * `waiting`, `autoplay` false outside `waiting`, or an `idle` room away from position 0. A missing `autoplay`
+         * is true. Unknown members are ignored.
          */
         fun fromJson(json: JsonElement?): Room? {
             val o = json.asObject() ?: return null
@@ -184,6 +187,8 @@ public data class Room(
             if (phase == Phase.IDLE && positionMs != 0L) return null
             val waitingOn = o["waitingOn"].asArray()?.map { id -> id.asString()?.takeIf { isPeerId(it) } ?: return null } ?: return null
             if (waitingOn.toSet().size != waitingOn.size || (phase != Phase.WAITING && waitingOn.isNotEmpty())) return null
+            val autoplay = o["autoplay"]?.let { it.asBoolean() ?: return null } ?: true
+            if (!autoplay && phase != Phase.WAITING) return null
             val participants = o["participants"].asArray()?.map { participant(it) ?: return null } ?: return null
             if (participants.count { it.host } != 1) return null
             return Room(
@@ -198,6 +203,7 @@ public data class Room(
                 locked = o["locked"].asBoolean() ?: return null,
                 waitingOn = waitingOn,
                 participants = participants,
+                autoplay = autoplay,
             )
         }
 

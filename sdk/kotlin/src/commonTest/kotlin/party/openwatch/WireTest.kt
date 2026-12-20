@@ -106,6 +106,10 @@ class WireTest {
                 """"season":0,"episode":1,"durationMs":604800000,"file":{"sizeBytes":4700000000}},"positionMs":1000}""",
             Out.setMedia(media.toJson(), 1_000),
         )
+        assertEquals(
+            """{"type":"setMedia","media":{"kind":"movie","title":"Heat","durationMs":1000},"positionMs":0,"autoplay":false}""",
+            Out.setMedia(Media(MediaKind.MOVIE, "Heat", durationMs = 1_000).toJson(), 0, autoplay = false),
+        )
         assertEquals("""{"type":"ping","id":1}""", Out.ping(1))
     }
 

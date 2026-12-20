@@ -92,6 +92,8 @@ export interface Room {
   readonly locked: boolean;
   readonly waitingOn: readonly string[];
   readonly participants: readonly Participant[];
+  /** False while the room waits to load media that starts paused (`setMedia` with `autoplay` false). */
+  readonly autoplay: boolean;
 }
 
 /** One relay of a relay list (SPEC.md §5.2). */

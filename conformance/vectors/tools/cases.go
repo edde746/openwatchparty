@@ -1612,6 +1612,8 @@ func roomCheckTable() Table {
 	add("peer IDs of 16 characters", room("participants", list(host("peerId", `"Ab-_0123456789xy"`), guest())))
 	add("holdRev 0", room("holdRev", "0"))
 	add("holdRev 7", room("holdRev", "7"))
+	add("autoplay false while waiting", room("phase", `"waiting"`, "waitingOn", `["p2"]`, "autoplay", "false"))
+	add("autoplay true while paused", room("phase", `"paused"`, "autoplay", "true"))
 
 	add("not an object", `[42]`)
 	for _, k := range []string{"rev", "code", "epoch", "phase", "positionMs", "atMs", "rate", "control", "locked",
@@ -1651,6 +1653,11 @@ func roomCheckTable() Table {
 	add("waitingOn holds a bad peer ID", room("phase", `"waiting"`, "waitingOn", `["p 2"]`))
 	add("waitingOn holds a peer ID twice", room("phase", `"waiting"`, "waitingOn", `["p2", "p2"]`))
 	add("waitingOn not empty while playing", room("waitingOn", `["p2"]`))
+	add("autoplay false while paused", room("phase", `"paused"`, "autoplay", "false"))
+	add("autoplay false while playing", room("autoplay", "false"))
+	add("autoplay false while idle", room("epoch", "0", "phase", `"idle"`, "positionMs", "0", "atMs", "0", "autoplay", "false"))
+	add("autoplay a string", room("phase", `"waiting"`, "waitingOn", `["p2"]`, "autoplay", `"false"`))
+	add("autoplay null", room("phase", `"waiting"`, "waitingOn", `["p2"]`, "autoplay", "null"))
 	add("idle room at a position", room("phase", `"idle"`, "positionMs", "5"))
 	add("action null", room("action", "null"))
 	add("action a string", room("action", `"seek"`))

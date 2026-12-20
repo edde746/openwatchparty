@@ -18,8 +18,8 @@ import (
 // callArgs lists each call's members besides `call` and `id`: required ones first, then optional ones after "?".
 var callArgs = map[string][]string{
 	"create": {}, "join": {"code", "?", "create"}, "leave": {}, "end": {}, "close": {},
-	"setMedia": {"media", "ref", "?", "positionMs"}, "clearMedia": {}, "play": {}, "pause": {}, "seek": {"ms"},
-	"setRate": {"rate"}, "setOffset": {"ms"}, "setControl": {"mode"}, "lock": {"locked"},
+	"setMedia": {"media", "ref", "?", "positionMs", "autoplay"}, "clearMedia": {}, "play": {}, "pause": {},
+	"seek": {"ms"}, "setRate": {"rate"}, "setOffset": {"ms"}, "setControl": {"mode"}, "lock": {"locked"},
 	"kick": {"peerId"}, "transferHost": {"peerId"}, "choose": {"candidate"}, "acceptMismatch": {},
 	"declineMismatch": {}, "resolveAgain": {}, "attachPlayer": {"player", "ref"}, "detachPlayer": {"?", "player"},
 	"playerChanged": {}, "refresh": {},
@@ -38,8 +38,8 @@ var stepMembers = map[string][]string{
 
 var channels = []string{"send", "command", "event", "resolver", "net", "done", "state"}
 
-var stateFields = []string{"connection", "peerId", "room", "media", "match", "choice", "mismatch", "candidates",
-	"offsetMs", "player", "endReason", "isHost", "canControl", "roomPositionMs"}
+var stateFields = []string{"connection", "peerId", "room", "autoplay", "media", "match", "choice", "mismatch",
+	"candidates", "offsetMs", "player", "endReason", "isHost", "canControl", "roomPositionMs"}
 
 // eventMembers lists each event type's members besides `type`.
 var eventMembers = map[string][]string{
@@ -309,6 +309,9 @@ func (st *traceState) call(s object, i int) error {
 		if _, hasID := s["id"]; !hasID && !CheckMedia(raw, true) {
 			return fmt.Errorf("setMedia: a descriptor failing the send checks needs an id for its done")
 		}
+	}
+	if !optional(s, "autoplay", isBool) {
+		return fmt.Errorf("setMedia: autoplay must be a boolean")
 	}
 	if c, has := s["candidate"]; has {
 		if err := checkCandidates([]any{c}); err != nil {

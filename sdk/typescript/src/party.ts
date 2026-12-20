@@ -104,8 +104,8 @@ interface Session {
 
 type Outcome<V> = { ok: true; value: V } | { ok: false; error: unknown } | "missed";
 
-/** A `setMedia` call: the descriptor, the app's ref for its file and the start position. */
-type OwnMedia<T> = { media: Media; ref: T; positionMs: number };
+/** A `setMedia` call: the descriptor, the app's ref for its file, the start position and whether it plays once loaded. */
+type OwnMedia<T> = { media: Media; ref: T; positionMs: number; autoplay: boolean };
 
 const RESOLVE_TIMEOUT_MS = 30_000;
 const HEARTBEAT_MS = 15_000;
@@ -638,20 +638,23 @@ export class WatchParty<T = unknown> {
    *
    * The SDK sends its own copy of `media`, and keeps it. One `setMedia` is in flight at a time: a call before the
    * relay answered the last one waits, and the latest such call goes out once it is answered (SDK.md §10.2).
+   *
+   * With `autoplay` false, the room loads the media and then pauses at `positionMs` instead of playing.
    */
-  setMedia(media: Media, ref: T, positionMs = 0): void {
+  setMedia(media: Media, ref: T, positionMs = 0, autoplay = true): void {
     this.#member();
     this.#needHost();
     const own = sendableMedia(media);
     if (!Number.isSafeInteger(positionMs) || positionMs < 0) {
       throw new PartyError("invalid_message", "positionMs must be an integer ≥ 0");
     }
+    if (typeof autoplay !== "boolean") throw new PartyError("invalid_message", "autoplay must be a boolean");
     // One setMedia is in flight at a time: a further call waits for its answer (SDK.md §10.2).
     if (this.#pendingSetMedia) {
-      this.#waitingSetMedia = { media: own, ref, positionMs };
+      this.#waitingSetMedia = { media: own, ref, positionMs, autoplay };
       return;
     }
-    this.#sendSetMedia({ media: own, ref, positionMs });
+    this.#sendSetMedia({ media: own, ref, positionMs, autoplay });
     this.#rebind();
     this.#changed();
   }
@@ -1114,7 +1117,10 @@ export class WatchParty<T = unknown> {
     this.#own = call;
     this.#pendingSetMedia = true;
     this.#setMediaCleared = false;
-    this.#link!.send({ type: "setMedia", media: call.media, positionMs: call.positionMs });
+    const msg: Record<string, unknown> = { type: "setMedia", media: call.media, positionMs: call.positionMs };
+    // Only false goes out, so a call without the option sends the same bytes as before.
+    if (!call.autoplay) msg["autoplay"] = false;
+    this.#link!.send(msg);
   }
 
   /**

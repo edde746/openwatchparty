@@ -30,7 +30,9 @@ options:
   --create            with join: make the room, with this peer as host, when no room has the code
 
 steps:
-  media JSON|@FILE [MS]   host: share a descriptor, starting at MS; plays a simulated file of its duration
+  media JSON|@FILE [MS] [paused]
+                          host: share a descriptor, starting at MS; plays a simulated file of its duration; with
+                          paused, the room loads it and then pauses instead of playing
   file MS|none            change the file this peer finds; with none of its files chosen, search again; with one
                           chosen, play the new file at once (matched or mismatched, no prompt), or keep it for none
   accept | decline        answer the mismatch prompt once it appears
@@ -116,6 +118,7 @@ function parseArgs(argv) {
       if (i >= argv.length) throw new UsageError("media needs a descriptor");
       args.push(argv[i++]);
       if (i < argv.length && isCount(argv[i])) args.push(argv[i++]);
+      if (argv[i] === "paused") args.push(argv[i++]);
     } else if (arity === -1) {
       while (i < argv.length && argv[i].includes("=")) args.push(argv[i++]);
       if (args.length === 0) throw new UsageError(`${name} needs at least one condition`);
@@ -152,7 +155,9 @@ function parseStep(name, args) {
       const problem = checkMedia(media);
       if (problem !== null) throw new UsageError(`media: ${problem}`);
       step.media = media;
-      step.positionMs = args[1] === undefined ? 0 : Number(args[1]);
+      const rest = args.slice(1).filter((s) => s !== "paused");
+      step.positionMs = rest[0] === undefined ? 0 : Number(rest[0]);
+      step.autoplay = !args.includes("paused");
       break;
     }
     case "file": step.fileMs = parseFile(a); break;
@@ -573,7 +578,7 @@ async function run(step) {
     case "media": {
       const file = { durationMs: step.media.durationMs };
       choiceFor = party.state.choice;
-      if (!act(() => party.setMedia(step.media, file, step.positionMs))) return true;
+      if (!act(() => party.setMedia(step.media, file, step.positionMs, step.autoplay))) return true;
       player = new SimPlayer(file);
       if (autoAttach) party.attachPlayer(player, file);
       return true;

@@ -1406,9 +1406,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     /// One `setMedia` is in flight at a time: a call before the relay answered the last one waits, and the latest such
     /// call goes out once it is answered (SDK.md §10.2).
     ///
+    /// With `autoplay` false, the room loads `media` and pauses once everyone is ready, instead of playing.
+    ///
     /// - Throws: `PartyError` with code `not_in_room` or `forbidden`. It throws `invalid_message` when `checkMedia`
     ///   refuses `media`, or when `positionMs` is negative or beyond 2^53 − 1.
-    public func setMedia(_ media: Media, ref: Ref, positionMs: Int64 = 0) throws {
+    public func setMedia(_ media: Media, ref: Ref, positionMs: Int64 = 0, autoplay: Bool = true) throws {
         try requireMember()
         try requireHost()
         if let problem = checkMedia(media) { throw PartyError(.invalidMessage, problem) }
@@ -1417,7 +1419,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         }
         let call = SetMediaCall(
             own: OwnMedia(media: media, choice: Candidate(id: "", ref: ref, durationMs: media.durationMs)),
-            text: Out.setMedia(media, positionMs: positionMs)
+            text: Out.setMedia(media, positionMs: positionMs, autoplay: autoplay)
         )
         // One `setMedia` is in flight at a time: a further call waits for its answer (SDK.md §10.2).
         if pendingSetMedia != nil {

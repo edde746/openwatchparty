@@ -138,6 +138,9 @@ func scRestart(x *sc) error {
 		return fmt.Errorf("restored holdRev %v, %v before the restart; want 0 after a non-zero one (§14)", r["holdRev"],
 			room["holdRev"])
 	}
+	if r["autoplay"] != true {
+		return fmt.Errorf("restored autoplay %v; want true (§14)", r["autoplay"])
+	}
 	if err := posBetween(num(r, "positionMs"), room, clk.early(t0), clk.late(t1), "restored positionMs"); err != nil {
 		return err
 	}

@@ -176,6 +176,7 @@ final class Room {
     required this.locked,
     required this.waitingOn,
     required this.participants,
+    this.autoplay = true,
   });
 
   /// Reads a snapshot: `joined.room`, or the snapshot members of a `room` message ([parseRoomMessage]).
@@ -188,6 +189,7 @@ final class Room {
   /// - The room doesn't have exactly one host.
   /// - `waitingOn` is invalid.
   /// - The room is idle at a position other than 0.
+  /// - `autoplay` is not a boolean, or is false outside `waiting`.
   factory Room.fromJson(Map<String, Object?> json) {
     final read = JsonObject(json);
     final code = read.string('code');
@@ -200,6 +202,10 @@ final class Room {
     final waitingOn = [for (final id in read.list('waitingOn')) _peerId(id is String ? id : '', 'waitingOn')];
     if (waitingOn.toSet().length != waitingOn.length) throw const FormatException('waitingOn repeats a peer ID');
     if (waitingOn.isNotEmpty && phase != Phase.waiting) throw const FormatException('waitingOn outside waiting');
+    // Absent means true; a present null is no boolean.
+    final autoplay = json.containsKey('autoplay') ? json['autoplay'] : true;
+    if (autoplay is! bool) throw const FormatException('autoplay is not a boolean');
+    if (!autoplay && phase != Phase.waiting) throw const FormatException('autoplay is false outside waiting');
     final participants = [
       for (final p in read.list('participants')) Participant.fromJson(JsonObject.of(p, 'participant').map),
     ];
@@ -216,6 +222,7 @@ final class Room {
       locked: read.boolean('locked'),
       waitingOn: List.unmodifiable(waitingOn),
       participants: List.unmodifiable(participants),
+      autoplay: autoplay,
     );
   }
 
@@ -238,6 +245,10 @@ final class Room {
 
   /// Every participant, connected or not, in join order.
   final List<Participant> participants;
+
+  /// Whether the room plays once the barrier releases. False only while a `setMedia` that asked to start paused
+  /// waits; true when the relay leaves it out.
+  final bool autoplay;
 
   /// The room position at relay time [relayTimeMs] for media of [durationMs] (SPEC.md §12.2).
   int positionAt(int relayTimeMs, int durationMs) => timeline.positionAt(
@@ -281,15 +292,16 @@ final class Room {
           other.control == control &&
           other.locked == locked &&
           _listEquals(other.waitingOn, waitingOn) &&
-          _listEquals(other.participants, participants);
+          _listEquals(other.participants, participants) &&
+          other.autoplay == autoplay;
 
   @override
   int get hashCode => Object.hash(rev, code, epoch, phase, positionMs, atMs, rate, control, locked,
-      Object.hashAll(waitingOn), Object.hashAll(participants));
+      Object.hashAll(waitingOn), Object.hashAll(participants), autoplay);
 
   @override
   String toString() => 'Room($code, rev $rev, epoch $epoch, ${phase.name} at $positionMs from $atMs × $rate, '
-      '${control.name}${locked ? ', locked' : ''}, waitingOn: $waitingOn, $participants)';
+      '${control.name}${locked ? ', locked' : ''}${autoplay ? '' : ', paused start'}, waitingOn: $waitingOn, $participants)';
 }
 
 /// The action a `room` message carries (SPEC.md §9.1): its [kind], an open set, and the peer ID that caused it, null

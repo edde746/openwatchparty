@@ -433,6 +433,7 @@ In these rules, an "int" is a JSON number that is integral as a double and withi
 |`control`|`host` or `everyone`|
 |`locked`|a boolean|
 |`waitingOn`|distinct strings matching `^[A-Za-z0-9_-]{1,16}$`, non-empty only in `waiting`|
+|`autoplay`|absent, or a boolean that is false only in `waiting`|
 |`action`|in a `room` only: absent, or an object as described below|
 |`participants`|non-empty, with exactly one entry whose `host` is true, and each entry as described below|
 
@@ -1066,7 +1067,7 @@ Each command checks its preconditions, applies its local effect and sends one me
 |`pause()`|member, media, controller|the adapter pauses|`pause`, `positionMs` = max(0, adapter position − offset) when bound, else absent|
 |`seek(ms)`|member, media, controller, `ms` an int ≥ 0, `ms − offset` and the sent position ints (§2)|the adapter seeks to `ms`|`seek`, `positionMs` = max(0, `ms` − offset)|
 |`setRate(rate)`|member, media, controller, 0.5 ≤ rate ≤ 2.0|the adapter takes `rate` when it can|`rate`|
-|`setMedia(media, ref, positionMs = 0)`|member, host, descriptor, `positionMs ≥ 0`|unbinds the adapter until its epoch arrives, and once sent marks the descriptor as the party's own, with `ref` as its file (§9.1, §10.2)|`setMedia`, at once or once the one in flight is answered (§10.2)|
+|`setMedia(media, ref, positionMs = 0, autoplay = true)`|member, host, descriptor, `positionMs ≥ 0`|unbinds the adapter until its epoch arrives, and once sent marks the descriptor as the party's own, with `ref` as its file (§9.1, §10.2)|`setMedia`, with `autoplay` false only when `autoplay` is false, at once or once the one in flight is answered (§10.2)|
 |`clearMedia()`|member, host|drops a waiting `setMedia`, and keeps the one in flight from being sent again (§10.2, §14)|`clearMedia`|
 |`setControl(mode)`|member, host|none|`setControl`|
 |`transferHost(peerId)`|member, host, a participant with that peer ID|none|`transferHost`|
@@ -1325,7 +1326,7 @@ fun seek(positionMs: Long)
 fun setRate(rate: Double)
 fun setOffset(offsetMs: Long)
 
-fun setMedia(media: Media, ref: T, positionMs: Long = 0)
+fun setMedia(media: Media, ref: T, positionMs: Long = 0, autoplay: Boolean = true)
 fun clearMedia()
 fun setControl(mode: Control)
 fun transferHost(peerId: String)
@@ -1454,8 +1455,13 @@ data class PartyState<T>(
 data class Room(
     val rev: Long, val code: String, val epoch: Long, val phase: Phase, val positionMs: Long, val atMs: Long,
     val rate: Double, val control: Control, val locked: Boolean, val waitingOn: List<String>,
-    val participants: List<Participant>,
+    val participants: List<Participant>, val autoplay: Boolean,
 )
+```
+
+`Room.autoplay` is true when the snapshot leaves it out, as a relay that predates it does (`SPEC.md` §9.1). Members that a 1.x release adds to `Room` come last, and Kotlin gives them a default, so that code which builds a `Room` keeps compiling.
+
+```kotlin
 data class Participant(
     val peerId: String, val name: String, val client: String, val host: Boolean, val connected: Boolean,
     val player: PlayerState, val match: Match?, val offsetMs: Long,
@@ -1508,6 +1514,7 @@ These are optional:
 - A known `durationMs` on the adapter. It may be null, and then the SDK doesn't protect the end of a shorter file.
 - `playerChanged()`. Without it, changes reach the relay on the next tick.
 - Probes. Candidates may carry durations instead (§9.2).
+- `autoplay` false on `setMedia`, so that the room loads the media and then waits paused for a `play` (`SPEC.md` §7.10).
 - The offset control (§13).
 - Toasts from `Action`, and the participant events.
 - Host controls.
@@ -1540,7 +1547,7 @@ This table maps each concept of §16.1–§16.7 to each language. Longer explana
 |seek accuracy|`val seekAccuracyMs: Long get() = 0`|`int get seekAccuracyMs => 0`|optional `readonly seekAccuracyMs?: number`|`var seekAccuracyMs: Int64 { get }`, `0` by default|
 |published collections|read-only views not backed by a list the SDK still mutates|`List.unmodifiable` and `Map.unmodifiable`|deeply `readonly` types, frozen with `Object.freeze`|value types such as `Array` and `Dictionary`, so the app's copy never changes the party's|
 |`ext`|`JsonObject?`|`Map<String, Object?>?`|`Record<string, unknown>`|`[String: JSONValue]?`|
-|`setMedia`|`setMedia(media, ref, positionMs = 0)`|`setMedia(media, ref, {positionMs = 0})`|`setMedia(media, ref, positionMs = 0)`|`setMedia(_ media: Media, ref: Ref, positionMs: Int64 = 0) throws`|
+|`setMedia`|`setMedia(media, ref, positionMs = 0, autoplay = true)`|`setMedia(media, ref, {positionMs = 0, autoplay = true})`|`setMedia(media, ref, positionMs = 0, autoplay = true)`|`setMedia(_ media: Media, ref: Ref, positionMs: Int64 = 0, autoplay: Bool = true) throws`|
 |`join`|`join(code, create = false)`|`join(code, {create = false})`|`join(code, { create: true })`, an options object whose `create` is false when absent|`join(_ code: String, create: Bool = false) async throws`|
 |`Media` JSON|`parseMedia(json: JsonElement): Media` and `toJson()`|`Media parseMedia(Object? json)` and `toJson()`|plain objects, and `parseMedia(value: unknown): Media`|`parseMedia(_ json: JSONValue) throws -> Media` and `toJSON() -> JSONValue`. `JSONValue(parsing:)` reads JSON text.|
 |threads|a single-threaded scope, on Android a Main scope|one isolate|one event loop|`@MainActor`|
