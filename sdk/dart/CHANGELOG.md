@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- `setMedia` takes `autoplay`, true by default. With `autoplay: false`, the room loads the new media and then waits paused at its position once everyone is ready, instead of playing, and a `play()` starts it. While the room waits, `room.autoplay` is false. This takes effect once the relay runs 1.4.0; an older relay plays the media as before.
+- The host can let every participant set and clear the media with `setMediaControl(Control.everyone)`, separately from `setControl`. `room.mediaControl` holds the setting, and `state.canSetMedia` tells whether this party may call `setMedia` and `clearMedia`, which now check it instead of the host role. A `setMedia` that waits behind the one in flight, or that a drop left unanswered, goes out only while the party may still set the media. This needs a relay that runs 1.4.0; an older relay refuses `setMediaControl` with `unsupported`.
+- Apps that advance to the next episode on their own should keep doing so only when `state.isHost` is true, so that the end of an episode brings one `setMedia` even when everyone may set the media.
+
 ## 1.3.0
 
 - After a seek, a pause or a stall, the room now waits for this player to report `ready` at the new position, instead of counting a `ready` it sent before. Each status carries the `holdRev` of the snapshot it follows, and the first one for a new hold goes out at once. This takes effect once the relay runs 1.3.0; with an older relay, nothing changes.
