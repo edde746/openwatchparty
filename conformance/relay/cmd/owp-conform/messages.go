@@ -338,8 +338,8 @@ func findExamples() string {
 // clientTypes are the client → relay message types (§7). Every other example type is the relay's, or a list.
 var clientTypes = map[string]bool{
 	"create": true, "join": true, "resume": true, "ping": true, "status": true, "play": true, "pause": true,
-	"seek": true, "rate": true, "setMedia": true, "clearMedia": true, "setControl": true, "transferHost": true,
-	"kick": true, "lock": true, "leave": true, "end": true,
+	"seek": true, "rate": true, "setMedia": true, "clearMedia": true, "setControl": true, "setMediaControl": true,
+	"transferHost": true, "kick": true, "lock": true, "leave": true, "end": true,
 }
 
 // example is a spec/examples file as the suite sends it, byte for byte: its type is the file name's first part, and

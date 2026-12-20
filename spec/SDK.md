@@ -407,7 +407,7 @@ An ended party may start over.
 
 ## 8. Room state
 
-The relay sends the room's state as snapshots. This section defines how the SDK checks relay input, when it accepts a snapshot, how a new epoch starts, and how the SDK derives the host, the controller and the position.
+The relay sends the room's state as snapshots. This section defines how the SDK checks relay input, when it accepts a snapshot, how a new epoch starts, and how the SDK derives the host, the controller, the media setter and the position.
 
 The SDK checks all relay input before it changes any state, and input that fails changes nothing. The SDK ignores non-objects, a `type` that isn't a string, and unknown `type`s.
 
@@ -431,6 +431,7 @@ In these rules, an "int" is a JSON number that is integral as a double and withi
 |`positionMs`|an int from 0 to 604800000, and 0 when `phase` is `idle`|
 |`rate`|a number from 0.5 to 2.0|
 |`control`|`host` or `everyone`|
+|`mediaControl`|absent, `host` or `everyone`|
 |`locked`|a boolean|
 |`waitingOn`|distinct strings matching `^[A-Za-z0-9_-]{1,16}$`, non-empty only in `waiting`|
 |`autoplay`|absent, or a boolean that is false only in `waiting`|
@@ -505,7 +506,7 @@ The party's epoch is the `epoch` of the last `joined` or accepted `room` it proc
 
 The party's hold revision is the `holdRev` of the last `joined` or accepted `room` it processed, or none when that snapshot has none. Hold revisions, like epochs, are compared only for equality. The hold revision is not part of `Room` (§16.6).
 
-The party's own entry is the first entry in `participants` with its peer ID. A snapshot may have none. The host is the entry whose `host` is true. The party is a controller when it is the host, or when its own entry is present and `control` is `everyone`.
+The party's own entry is the first entry in `participants` with its peer ID. A snapshot may have none. The host is the entry whose `host` is true. The party is a controller when it is the host, or when its own entry is present and `control` is `everyone`. It is a *media setter* when it is the host, or when its own entry is present and `mediaControl` is `everyone`. A snapshot without `mediaControl` counts as `host`.
 
 ### Position
 
@@ -546,7 +547,7 @@ The media is the party's own when the descriptor equals the one this party last 
 
 The choice persists through the epoch.
 
-"Last sent" is recorded when the SDK sends the `setMedia`, so a call still waiting under §10.2 doesn't count yet. It is kept if the relay refuses it. It survives `clearMedia` and others' media, and resets only at the party's end. Equality is by value, so another host's identical descriptor is own media again.
+"Last sent" is recorded when the SDK sends the `setMedia`, so a call still waiting under §10.2 doesn't count yet. It is kept if the relay refuses it. It survives `clearMedia` and others' media, and resets only at the party's end. Equality is by value, so another participant's identical descriptor is own media again.
 
 #### Other media
 
@@ -773,7 +774,7 @@ Away is set by `detachPlayer`, unless that call names an adapter that isn't atta
 
 #### Attaching and detaching
 
-`attachPlayer(player, ref)` attaches `player` as the player of `ref`. The `ref` is that of the file the player has open. Normally that is `state.choice.ref` exactly as published, or, as host, the `ref` passed to `setMedia`.
+`attachPlayer(player, ref)` attaches `player` as the player of `ref`. The `ref` is that of the file the player has open. Normally that is `state.choice.ref` exactly as published, or, for media this party set, the `ref` passed to `setMedia`.
 
 Another attached adapter is released first, as §11.2 describes. The adapter already attached keeps its lane and takes the new `ref`. With the same `ref` it keeps its queued commands too. With another `ref` it holds another file, so nothing queued for the old file may reach it:
 
@@ -816,13 +817,13 @@ One `setMedia` of this party is in flight at a time. It is in flight from sendin
 - an `error` with `re` `setMedia`
 - a reconnect's `joined`, as §14 says
 
-The relay handles a connection's messages in order, and this party never has a second `setMedia` there, so the first of these after the send is its answer. Other new epochs leave it in flight: a `clearMedia` starts an epoch with null media, though its action is this party's too, and another host's `setMedia` carries their action.
+The relay handles a connection's messages in order, and this party never has a second `setMedia` there, so the first of these after the send is its answer. Other new epochs leave it in flight: a `clearMedia` starts an epoch with null media, though its action is this party's too, and another participant's `setMedia` carries their action.
 
-A `setMedia` call while one is in flight sends nothing yet. It waits, and replaces a call already waiting, since only the latest choice counts. When the one in flight is answered, the SDK handles the answer first, so a new epoch is checked against the descriptor in flight (§9.1). Then, if the party is host in the snapshot of that moment, it sends the waiting call, which is in flight in turn. Otherwise it drops it. On a `joined`, that send comes right after the `status` of §7.3. `clearMedia` drops a waiting call, which would otherwise follow it. It also keeps a resume from sending the one in flight again, since the clear came after it, and a call made after the clear then goes out in its place (§14).
+A `setMedia` call while one is in flight sends nothing yet. It waits, and replaces a call already waiting, since only the latest choice counts. When the one in flight is answered, the SDK handles the answer first, so a new epoch is checked against the descriptor in flight (§9.1). Then, if the party is a media setter in the snapshot of that moment, it sends the waiting call, which is in flight in turn. Otherwise it drops it. On a `joined`, that send comes right after the `status` of §7.3. `clearMedia` drops a waiting call, which would otherwise follow it. It also keeps a resume from sending the one in flight again, since the clear came after it, and a call made after the clear then goes out in its place (§14).
 
 `setMedia` is pending from the call until none of this party's is in flight. The call unbinds without a pause. A reconnect's `joined` answers the one in flight, sends it again or ends it, as §14 describes.
 
-When it stops being pending, the SDK re-evaluates binding and steps. So a host may call `setMedia(media, ref)` and `attachPlayer(player, ref)` in either order.
+When it stops being pending, the SDK re-evaluates binding and steps. So a media setter may call `setMedia(media, ref)` and `attachPlayer(player, ref)` in either order.
 
 #### Blocked
 
@@ -1067,9 +1068,10 @@ Each command checks its preconditions, applies its local effect and sends one me
 |`pause()`|member, media, controller|the adapter pauses|`pause`, `positionMs` = max(0, adapter position − offset) when bound, else absent|
 |`seek(ms)`|member, media, controller, `ms` an int ≥ 0, `ms − offset` and the sent position ints (§2)|the adapter seeks to `ms`|`seek`, `positionMs` = max(0, `ms` − offset)|
 |`setRate(rate)`|member, media, controller, 0.5 ≤ rate ≤ 2.0|the adapter takes `rate` when it can|`rate`|
-|`setMedia(media, ref, positionMs = 0, autoplay = true)`|member, host, descriptor, `positionMs ≥ 0`|unbinds the adapter until its epoch arrives, and once sent marks the descriptor as the party's own, with `ref` as its file (§9.1, §10.2)|`setMedia`, with `autoplay` false only when `autoplay` is false, at once or once the one in flight is answered (§10.2)|
-|`clearMedia()`|member, host|drops a waiting `setMedia`, and keeps the one in flight from being sent again (§10.2, §14)|`clearMedia`|
+|`setMedia(media, ref, positionMs = 0, autoplay = true)`|member, media setter, descriptor, `positionMs ≥ 0`|unbinds the adapter until its epoch arrives, and once sent marks the descriptor as the party's own, with `ref` as its file (§9.1, §10.2)|`setMedia`, with `autoplay` false only when `autoplay` is false, at once or once the one in flight is answered (§10.2)|
+|`clearMedia()`|member, media setter|drops a waiting `setMedia`, and keeps the one in flight from being sent again (§10.2, §14)|`clearMedia`|
 |`setControl(mode)`|member, host|none|`setControl`|
+|`setMediaControl(mode)`|member, host|none|`setMediaControl`|
 |`transferHost(peerId)`|member, host, a participant with that peer ID|none|`transferHost`|
 |`kick(peerId)`|member, host, a participant with that peer ID|none|`kick`|
 |`lock(locked)`|member, host|none|`lock`|
@@ -1077,21 +1079,21 @@ Each command checks its preconditions, applies its local effect and sends one me
 
 ### Checks
 
-The checks run in a fixed order. For `play`, `pause`, `seek` and `setRate` it is member, then media, then controller, then values. For the other commands it is member, then host, then the descriptor, value or participant.
+The checks run in a fixed order. For `play`, `pause`, `seek` and `setRate` it is member, then media, then controller, then values. For the other commands it is member, then host or media setter, then the descriptor, value or participant.
 
 Local effects touch the adapter only while it is bound. Some commands have details of their own:
 
 - A `seek` command's local seek is unclamped. It counts as an SDK seek for the cooldown, the seek duration and `loading`, and it ends a catch-up of §11.2.
 - `pause` also checks its computed `positionMs`, as §2 requires.
 - `setRate` rejects NaN.
-- `setMedia` sends `positionMs` as given, since the new media's timeline is the host's own file.
+- `setMedia` sends `positionMs` as given, since the new media's timeline is the sender's own file.
 
 A participant check accepts connected and disconnected entries, and doesn't refuse the party itself.
 
 A failed check throws without sending and before any local effect. The error tells which check failed:
 
 - `not_in_room` means the party isn't connected, which includes reconnecting.
-- `forbidden` means the party isn't the host, or isn't a controller as §8 defines it.
+- `forbidden` means the party lacks the role the command needs: host, controller or media setter, as §8 defines them.
 - `invalid_message` covers no media, and a value out of range or not an int. It also covers a computed wire value that isn't a valid int, a peer ID not in the room, and a descriptor failing §9.7.
 
 ### The command hold
@@ -1164,8 +1166,8 @@ A reconnect's `joined` answers the `setMedia` still in flight (§10.2) when it s
 
 Otherwise that `setMedia` never reached the room, or a `clearMedia` of this party followed it:
 
-- When a `clearMedia` followed it, it stops being pending and isn't sent again. A waiting call was made after that `clearMedia`, which dropped any earlier one. It goes out right after the `status` of §7.3 as the call in flight when the snapshot lists this party as host, and is dropped otherwise.
-- When none followed it and the snapshot lists this party as host, the SDK sends the same `setMedia` again right after the `status` of §7.3. It stays in flight, and a waiting call keeps waiting.
+- When a `clearMedia` followed it, it stops being pending and isn't sent again. A waiting call was made after that `clearMedia`, which dropped any earlier one. It goes out right after the `status` of §7.3 as the call in flight when the party is a media setter in the snapshot, and is dropped otherwise.
+- When none followed it and the party is a media setter in the snapshot, the SDK sends the same `setMedia` again right after the `status` of §7.3. It stays in flight, and a waiting call keeps waiting.
 - Otherwise it stops being pending, and a waiting call is dropped.
 
 ### While reconnecting
@@ -1252,7 +1254,7 @@ Each action `kind` describes what happened in the room, and an app can show a to
 |`pause`|the presser|the room paused|"Anna paused"|
 |`seek`|the presser|the room moved to `positionMs`|"Anna jumped to 12:34"|
 |`rate`|the presser|the room plays at `rate`|"Anna set the speed to 1.25×"|
-|`media`|the host|new media (`state.media` holds it) or none (`clearMedia`)|"Anna started Pilot" / "Anna stopped the video"|
+|`media`|the sender|new media (`state.media` holds it) or none (`clearMedia`)|"Anna started Pilot" / "Anna stopped the video"|
 |`stall`|the stalled participant|the room waits for them|"Waiting for Anna"|
 |`ended`|none|the media reached its end, and the room paused there|"Finished"|
 |`host`|the old host, or none|the participant with `host` true is the new host|"Ben is now the host"|
@@ -1329,6 +1331,7 @@ fun setOffset(offsetMs: Long)
 fun setMedia(media: Media, ref: T, positionMs: Long = 0, autoplay: Boolean = true)
 fun clearMedia()
 fun setControl(mode: Control)
+fun setMediaControl(mode: Control)
 fun transferHost(peerId: String)
 fun kick(peerId: String)
 fun lock(locked: Boolean)
@@ -1450,16 +1453,17 @@ data class PartyState<T>(
     val me: Participant?                // own entry of room.participants
     val isHost: Boolean
     val canControl: Boolean             // host, or own entry present and control is everyone
+    val canSetMedia: Boolean            // host, or own entry present and mediaControl is everyone
 }
 
 data class Room(
     val rev: Long, val code: String, val epoch: Long, val phase: Phase, val positionMs: Long, val atMs: Long,
     val rate: Double, val control: Control, val locked: Boolean, val waitingOn: List<String>,
-    val participants: List<Participant>, val autoplay: Boolean,
+    val participants: List<Participant>, val autoplay: Boolean, val mediaControl: Control,
 )
 ```
 
-`Room.autoplay` is true when the snapshot leaves it out, as a relay that predates it does (`SPEC.md` §9.1). Members that a 1.x release adds to `Room` come last, and Kotlin gives them a default, so that code which builds a `Room` keeps compiling.
+`Room.autoplay` is true and `Room.mediaControl` is `host` when the snapshot leaves them out, as a relay that predates them does (`SPEC.md` §9.1). Members that a 1.x release adds to `Room` come last, and Kotlin gives them a default, so that code which builds a `Room` keeps compiling.
 
 ```kotlin
 data class Participant(
@@ -1500,7 +1504,8 @@ Every app does these things:
 - It writes a `PlayerAdapter` with the reads and `play`, `pause` and `seek`. In Dart, it extends `PlayerAdapter` (§16.4, §16.8).
 - It opens `state.choice` whenever it changes, and calls `attachPlayer(player, ref)` once per opened file, with the `ref` of the file it opened (§10.2). A player already playing `choice.ref` isn't reopened, nor attached again while it is still attached.
 - After `Ended`, which releases the adapter, it attaches a player that still has its file open again, before or after the next `create` or `join` (§7.4, §10.2).
-- As host, it calls `setMedia(media, ref)` with the `ref` that reopens the shared file, and `attachPlayer(player, ref)` with that `ref` once it's open. The two calls can come in either order (§10.2).
+- To share media, as a media setter (`canSetMedia`), it calls `setMedia(media, ref)` with the `ref` that reopens the shared file, and `attachPlayer(player, ref)` with that `ref` once it's open. The two calls can come in either order (§10.2).
+- It advances to the next item on its own only as host (`isHost`), also when `canSetMedia` is true, so that the end of media brings one `setMedia` (`SPEC.md` §12.11).
 - It calls `detachPlayer()` when the user leaves the player or the app goes to the background.
 - It awaits the completion of `detachPlayer` or `close()` before disposing a player (§11.2).
 - It answers `state.mismatch` with `acceptMismatch()`, `declineMismatch()` or `choose(candidate)` (§9.6).

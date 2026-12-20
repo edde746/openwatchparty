@@ -65,6 +65,81 @@ func scControl(x *sc) error {
 	return expectErr(b, "forbidden", "setControl")
 }
 
+// scMediaControl: with mediaControl host only the host may setMedia and clearMedia, and a non-host's clearMedia
+// in an idle room is forbidden too; control everyone doesn't change that; only the host sets mediaControl, to host or
+// everyone; it publishes only a change, with no action; with everyone a guest sets and clears media as the action's
+// by, while control stays the host's (§7.10, §7.11, §7.18, §11.3).
+func scMediaControl(x *sc) error {
+	cs, err := x.roomOf(2)
+	if err != nil {
+		return err
+	}
+	a, b := cs[0], cs[1]
+	if mc := str(b.lastRoom(), "mediaControl"); mc != "host" {
+		return fmt.Errorf("new room: mediaControl %q, want host", mc)
+	}
+	for _, m := range []Msg{
+		{"type": "clearMedia"}, {"type": "setMedia", "media": sampleMedia(60_000)}, {"type": "setMediaControl", "mode": "everyone"},
+	} {
+		_ = b.send(m)
+		if err := expectErr(b, "forbidden", str(m, "type")); err != nil {
+			return err
+		}
+	}
+	_ = a.send(Msg{"type": "setControl", "mode": "everyone"})
+	for _, c := range cs {
+		if _, err := c.waitFor(reply, "room after setControl everyone", isRoom(func(r Msg) bool { return str(r, "control") == "everyone" })); err != nil {
+			return err
+		}
+	}
+	for _, m := range []Msg{{"type": "setMedia", "media": sampleMedia(60_000)}, {"type": "clearMedia"}} {
+		_ = b.send(m)
+		if err := expectErr(b, "forbidden", str(m, "type")); err != nil {
+			return fmt.Errorf("with control everyone and mediaControl host: %w", err)
+		}
+	}
+	_ = a.send(Msg{"type": "setControl", "mode": "host"})
+	for _, c := range cs {
+		if _, err := c.waitFor(reply, "room after setControl host", isRoom(func(r Msg) bool { return str(r, "control") == "host" })); err != nil {
+			return err
+		}
+	}
+	for _, m := range []Msg{{"type": "setMediaControl", "mode": "anyone"}, {"type": "setMediaControl"}} {
+		_ = a.send(m)
+		if err := expectErr(a, "invalid_message", "setMediaControl"); err != nil {
+			return err
+		}
+	}
+	_ = a.send(Msg{"type": "setMediaControl", "mode": "host"})
+	if err := a.expectNone(300*time.Millisecond, "snapshot for an unchanged mediaControl", isType("room")); err != nil {
+		return err
+	}
+	_ = a.send(Msg{"type": "setMediaControl", "mode": "everyone"})
+	for _, c := range cs {
+		r, err := c.waitFor(reply, "room after setMediaControl", isType("room"))
+		if err != nil {
+			return err
+		}
+		if k, _ := actionOf(r); str(r, "mediaControl") != "everyone" || str(r, "control") != "host" || k != "" {
+			return fmt.Errorf("%s: after setMediaControl everyone %s; want mediaControl everyone, control host, no action", c.name, brief(r))
+		}
+	}
+	for _, m := range []Msg{{"type": "setMedia", "media": sampleMedia(60_000)}, {"type": "clearMedia"}} {
+		_ = b.send(m)
+		for _, c := range cs {
+			r, err := c.waitFor(reply, "room after "+str(m, "type")+" by B", isRoom(func(r Msg) bool { k, _ := actionOf(r); return k == "media" }))
+			if err != nil {
+				return err
+			}
+			if _, by := actionOf(r); by != b.PeerID {
+				return fmt.Errorf("%s: after %s by B %s; want action media by B", c.name, str(m, "type"), brief(r))
+			}
+		}
+	}
+	_ = b.send(Msg{"type": "setControl", "mode": "everyone"})
+	return expectErr(b, "forbidden", "setControl")
+}
+
 // scPromotion: after hostPromotionMs of host absence the connected participant earliest in join order becomes host,
 // with action host by null; the old host resumes as a plain participant (§11.4).
 func scPromotion(x *sc) error {

@@ -6,7 +6,7 @@ This is the operating guide for automated contributors. The human process and co
 
 - A behaviour difference between the SDKs is a bug in one of them. Every SDK uses one name per concept; only the language idioms differ.
 - In v1, receivers ignore unknown members at every depth, and clients ignore unknown relay message types. The relay answers an unknown client message type with `error` `unsupported`. A change that a v1 peer can't safely ignore is a new major version, served beside v1 at `/v2/…`.
-- Closed enums, where a new value means v2: `phase`, `player`, `match.state`, `control` and media `kind`. Open enums: `error.code`, `closed.reason` and `action.kind`.
+- Closed enums, where a new value means v2: `phase`, `player`, `match.state`, `control`, `mediaControl` and media `kind`. Open enums: `error.code`, `closed.reason` and `action.kind`.
 - Every SDK runs and passes every table in `conformance/vectors/`.
 - Sources of truth:
   - [`spec/SPEC.md`](spec/SPEC.md) for the wire. It wins over the schemas, so a disagreement is a schema bug.

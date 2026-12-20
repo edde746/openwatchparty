@@ -63,6 +63,7 @@ internal object Out {
     fun clearMedia() = message("clearMedia")
 
     fun setControl(mode: Control) = message("setControl") { put("mode", mode.wire) }
+    fun setMediaControl(mode: Control) = message("setMediaControl") { put("mode", mode.wire) }
 
     fun transferHost(peerId: String) = message("transferHost") { put("peerId", peerId) }
 

@@ -724,6 +724,35 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §8, §10.2, §14: a guest media setter's setMedia is lost on a drop. The same-epoch joined keeps
+	// mediaControl everyone, so it goes again right after the status. Lost again, it stops being pending without being
+	// sent when the next joined says mediaControl host. Each drop schedules attempt 1, 250 ms later.
+	{
+		s := setup()
+		s.Random = []float64{0, 0}
+		tr := newTrace("a guest's setMedia lost on a drop goes again while the joined says mediaControl everyone, and not once it says host", s)
+		room := newRoom(4, 990_000, ben, ann)
+		room.MediaControl = "everyone"
+		tr.guestJoined(trCode, room, nil)
+		heatMsg := o("type", "setMedia", "media", heat(), "positionMs", 0)
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(heatMsg)})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		room.Rev = 5
+		tr.do(recv(joinedMsg("ann", room, nil, tr.relayNow())), out{
+			Send:  objs(tr.status(0, "idle", nil), heatMsg),
+			State: state("connection", "connected", "room", 5, "canSetMedia", true),
+		})
+		tr.do(drop(1006), rsReconnecting())
+		tr.rsAttempt(250, trURL)
+		room.Rev, room.MediaControl = 6, "host"
+		tr.do(recv(joinedMsg("ann", room, nil, tr.relayNow())), out{
+			Send:  objs(tr.status(0, "idle", nil)),
+			State: state("connection", "connected", "room", 6, "canSetMedia", false),
+		})
+		add(tr)
+	}
+
 	// SDK.md §9.1, §10.2, §12, §14, SPEC.md §8: with Heat playing, the host clears it, shares Ronin, which goes out at
 	// once, and then Alien, which waits. The clear's epoch, null media under Ann's own action, doesn't answer Ronin:
 	// Alien still waits. Ronin's epoch, with Ann's action, does: it is own media, and Alien goes out. Alien is lost on

@@ -179,19 +179,22 @@ The offset applies only to your own player. It may be at most 604800000 ms, or 7
 
 ### Host controls
 
-Only the host may use these.
+Only the host may use these, except `setMedia` and `clearMedia`: those need `canSetMedia`, which is true for the host, and for anyone while the room's `mediaControl` is `.everyone`.
 
 | Member | What it does |
 |---|---|
-| `setMedia(_:ref:positionMs:autoplay:) throws` | Shares a title, with `ref` for your own file of it. |
-| `clearMedia() throws` | Stops the media. |
+| `setMedia(_:ref:positionMs:autoplay:) throws` | Shares a title, with `ref` for your own file of it. Needs `canSetMedia`. |
+| `clearMedia() throws` | Stops the media. Needs `canSetMedia`. |
 | `setControl(_:) throws` | Sets who may play, pause, seek and set the rate. |
+| `setMediaControl(_:) throws` | Sets who may set and clear the media: `.host` or `.everyone`. |
 | `transferHost(_:) throws` | Makes another participant the host. |
 | `kick(_:) throws` | Removes a participant from the room. |
 | `lock(_:) throws` | Refuses or allows new joins. |
 | `end() throws` | Ends the room for everyone. |
 
 To start the title paused, pass `autoplay: false` to `setMedia`. The room loads it and pauses once everyone is ready. While it waits, `room.autoplay` is false, and `play()` makes it play as usual.
+
+Automatic "up next" stays with the host: an app that advances the queue on its own does so only when `isHost` is true.
 
 ### Party state
 
@@ -213,6 +216,7 @@ To start the title paused, pass `autoplay: false` to `setMedia`. The room loads 
 | `me` | Your own entry among the participants. |
 | `isHost` | Whether you are the host. |
 | `canControl` | Whether you may control playback. |
+| `canSetMedia` | Whether you may set and clear the media. |
 
 ### Events
 

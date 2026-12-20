@@ -17,8 +17,8 @@ import (
 // SPEC §14: persistence and restart, with §3.1's shutdown.
 
 // scRestart: SIGTERM writes the rooms and closes every connection with 1001. The restarted relay restores each room
-// paused at its position, with rev continuing and epoch, media, rate, control and locked kept, every participant
-// disconnected with player idle and its match and offsetMs kept, tokens working and no reported rttMs.
+// paused at its position, with rev continuing and epoch, media, rate, control, mediaControl and locked kept, every
+// participant disconnected with player idle and its match and offsetMs kept, tokens working and no reported rttMs.
 // Until its first status a restored participant counts as loading, so a play waits for it. The host's absence starts
 // at the restore; an ended room stays gone; restored rooms count for no IP; the state is readable by the relay's user
 // only (§3.1, §11.10, §12.3, §14).
@@ -46,14 +46,15 @@ func scRestart(x *sc) error {
 		return err
 	}
 	time.Sleep(time.Duration(max(0, num(a.lastRoom(), "atMs")-clk.early(time.Now())+50) * float64(time.Millisecond)))
-	for _, m := range []Msg{{"type": "rate", "rate": 1.5}, {"type": "setControl", "mode": "everyone"}, {"type": "lock", "locked": true}} {
+	for _, m := range []Msg{{"type": "rate", "rate": 1.5}, {"type": "setControl", "mode": "everyone"}, {"type": "setMediaControl", "mode": "everyone"}, {"type": "lock", "locked": true}} {
 		_ = a.send(m)
 		if _, err := a.waitFor(reply, "room after "+str(m, "type"), isType("room")); err != nil {
 			return err
 		}
 	}
 	room := a.lastRoom()
-	if room["locked"] != true || num(room, "rate") != 1.5 || str(room, "control") != "everyone" {
+	if room["locked"] != true || num(room, "rate") != 1.5 || str(room, "control") != "everyone" ||
+		str(room, "mediaControl") != "everyone" {
 		return fmt.Errorf("room before the restart: %s", brief(room))
 	}
 	// Room 2: only the member comes back, so it is promoted hostPromotionMs after the restore.
@@ -126,10 +127,11 @@ func scRestart(x *sc) error {
 	}
 	r := withType(obj(j, "room"))
 	if str(j, "code") != a.Code || num(r, "rev") <= num(room, "rev") || num(r, "epoch") != 1 || str(r, "phase") != "paused" ||
-		len(strList(r, "waitingOn")) != 0 || num(r, "rate") != 1.5 || str(r, "control") != "everyone" || r["locked"] != true ||
+		len(strList(r, "waitingOn")) != 0 || num(r, "rate") != 1.5 || str(r, "control") != "everyone" ||
+		str(r, "mediaControl") != "everyone" || r["locked"] != true ||
 		hostOf(r) != a.PeerID {
 		return fmt.Errorf("restored room %s, host %s; want rev above %v, epoch 1, paused, rate 1.5, control everyone, "+
-			"locked, host A", brief(r), hostOf(r), room["rev"])
+			"mediaControl everyone, locked, host A", brief(r), hostOf(r), room["rev"])
 	}
 	if ps := participants(r); len(ps) != 2 || str(ps[0], "peerId") != a.PeerID || str(ps[1], "peerId") != b.PeerID {
 		return fmt.Errorf("restored participants %v; want A then B", ps)

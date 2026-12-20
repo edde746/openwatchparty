@@ -211,6 +211,7 @@ type snap struct {
 	AtMs         int64    `json:"atMs"`
 	Rate         float64  `json:"rate"`
 	Control      string   `json:"control"`
+	MediaControl string   `json:"mediaControl,omitempty"` // empty as from a relay that predates it (SPEC.md §9.1)
 	Locked       bool     `json:"locked"`
 	WaitingOn    []string `json:"waitingOn"`
 	Autoplay     *bool    `json:"autoplay,omitempty"` // nil as from a relay that predates it (SPEC.md §9.1)
@@ -445,15 +446,16 @@ func partyTable() Table {
 		add(tr)
 	}
 
-	// SDK.md §4.1, §7.2, §12, §15: join sends the normalized code; checks run member, media, then controller, and host
-	// commands need the host; participant events come joined first, then left, then the action; a promotion makes
-	// this party host.
+	// SDK.md §4.1, §7.2, §8, §12, §15: join sends the normalized code; checks run member, media, then controller, and
+	// host commands need the host; participant events come joined first, then left, then the action; a promotion makes
+	// this party host, controller and media setter, and its setMediaControl goes out.
 	{
 		tr := newTrace("join sends the normalized code; command checks; participant and host events in order", setup())
 		room := newRoom(4, 990_000, ben, ann)
 		tr.guestJoined("k7m-q2x", room, nil)
 		tr.do(call("play", "id", "c2"), out{Done: objs(done("c2", "error", "invalid_message"))})
 		tr.do(call("setControl", "id", "c3", "mode", "everyone"), out{Done: objs(done("c3", "error", "forbidden"))})
+		tr.do(call("setMediaControl", "id", "c4", "mode", "everyone"), out{Done: objs(done("c4", "error", "forbidden"))})
 		room.Rev = 5
 		room.Participants = []peer{ben, ann, cat}
 		tr.do(recv(room.msg()), out{Event: objs(evJoined("cat")), State: state("room", 5)})
@@ -463,7 +465,10 @@ func partyTable() Table {
 		room.Participants = []peer{host, cat}
 		tr.do(recv(room.acted("host", nil).msg()), out{
 			Event: objs(evLeft("ben"), evAction("host", nil, false, 6)),
-			State: state("room", 6, "isHost", true, "canControl", true),
+			State: state("room", 6, "isHost", true, "canControl", true, "canSetMedia", true),
+		})
+		tr.do(call("setMediaControl", "mode", "everyone"), out{
+			Send: objs(o("type", "setMediaControl", "mode", "everyone")),
 		})
 		add(tr)
 	}

@@ -29,7 +29,7 @@ This is an excerpt of the guest's output. The last line, `ended left`, comes aft
 ```
 joined K7MQ2X p2
 media Heat kind=movie duration=600000
-room rev=5 epoch=1 phase=playing position=0 rate=1 control=host locked=false host=Ann participants=2 waitingOn=0
+room rev=5 epoch=1 phase=playing position=0 rate=1 control=host mediaControl=host locked=false host=Ann participants=2 waitingOn=0
 step accept
 mismatch delta=-10000
 match mismatched delta=-10000
@@ -80,7 +80,7 @@ Command steps act on the media, the player, playback or the room. The other step
 
 | Step | What it does |
 |---|---|
-| `media JSON\|@FILE [MS] [paused]` | As host, shares a descriptor ([SPEC.md](../../spec/SPEC.md) §10) from position MS, by default 0. With `paused`, the room loads it and then pauses instead of playing. |
+| `media JSON\|@FILE [MS] [paused]` | Shares a descriptor ([SPEC.md](../../spec/SPEC.md) §10) from position MS, by default 0, as host or while `mediaControl` is `everyone`. With `paused`, the room loads it and then pauses instead of playing. |
 | `file MS\|none` | Changes the file this peer finds. |
 | `accept` / `decline` | Waits for the mismatch prompt, then answers it. |
 | `attach` / `detach` | Attaches or detaches the simulated player, which is attached by default. |
@@ -110,6 +110,7 @@ Before there is a file, `stall` prints `error no_player re=stall`.
 | Step | What it does |
 |---|---|
 | `control host\|everyone` | Sets who controls playback. |
+| `mediacontrol host\|everyone` | Sets who may set and clear the media. |
 | `lock on\|off` | Locks or unlocks the room. |
 | `transfer WHO` | Hands host to WHO. |
 | `kick WHO` | Removes WHO from the room. |
@@ -143,6 +144,7 @@ Text that is missing reads as `none`. A number that is missing never holds.
 | `waitingOn` | count | How many participants the room waits on. |
 | `position`, `rate` | number | The room's position and rate. |
 | `control` | `host everyone` | Who controls playback. |
+| `mediaControl` | `host everyone` | Who may set and clear the media. |
 | `locked` | true or false | Whether the room is locked. |
 | `host` | name, peer ID or `none` | The host. |
 | `connection` | `idle connecting connected reconnecting ended` | This peer's connection. |

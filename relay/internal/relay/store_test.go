@@ -21,6 +21,7 @@ func TestRestartRestoresRooms(t *testing.T) {
 	cfg.StateDir = t.TempDir()
 	first := startRelay(t, cfg)
 	host, member := playingRoom(t, first)
+	host.send(msg{"type": "setMediaControl", "mode": "everyone"})
 	host.send(msg{"type": "lock", "locked": true})
 	before := host.until("locked", func(r msg) bool { return r["locked"] == true })
 	first.stop()
@@ -50,6 +51,7 @@ func TestRestartRestoresRooms(t *testing.T) {
 	}{
 		{"phase", r["phase"] == "paused"},
 		{"locked", r["locked"] == true},
+		{"mediaControl", r["mediaControl"] == "everyone"},
 		{"epoch", num(r, "epoch") == 1},
 		{"rev", num(r, "rev") > num(before, "rev")},
 		{"positionMs", num(r, "positionMs") >= 1000 && num(r, "positionMs") <= 5000},
@@ -230,6 +232,35 @@ func TestRestoreChecksOffsets(t *testing.T) {
 		}
 		if r != nil {
 			r.mu.Lock()
+			r.closed = true
+			r.mu.Unlock()
+		}
+	}
+}
+
+// A record written before mediaControl existed restores as host; an unknown
+// value makes the record bad.
+func TestRestoreMediaControl(t *testing.T) {
+	s, err := New(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		stored, want string
+		ok           bool
+	}{{"", controlHost, true}, {controlEveryone, controlEveryone, true}, {"anyone", "", false}} {
+		rec := roomRecord{Code: "K7MQ2X", CreatedAt: time.Now().UnixMilli(), Rev: 1, Rate: 1, Control: controlHost,
+			MediaControl: tc.stored, Participants: []participantRecord{{PeerID: "p1", TokenHash: strings.Repeat("A", 43),
+				Name: "H", Client: "T/1", Host: true}}}
+		r, err := s.restoreRoom(&rec, s.now(), time.Now())
+		if (err == nil) != tc.ok {
+			t.Errorf("mediaControl %q: %v", tc.stored, err)
+		}
+		if r != nil {
+			r.mu.Lock()
+			if r.mediaControl != tc.want {
+				t.Errorf("mediaControl %q restored as %q", tc.stored, r.mediaControl)
+			}
 			r.closed = true
 			r.mu.Unlock()
 		}

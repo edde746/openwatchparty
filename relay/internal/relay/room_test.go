@@ -347,6 +347,44 @@ func TestClearMedia(t *testing.T) {
 	host.expect("pong")
 }
 
+func TestMediaControl(t *testing.T) {
+	tr := startRelay(t, testConfig())
+	host, guest := tr.dial(), tr.dial()
+	host.create("Host", "Test/1.0")
+	guest.join(host.code, "Guest")
+	if guest.last["mediaControl"] != "host" {
+		t.Fatalf("new room: %v", guest.last)
+	}
+	guest.setMedia(movie, 0)
+	guest.expectError(errForbidden)
+	guest.send(msg{"type": "clearMedia"}) // permission comes before room state
+	guest.expectError(errForbidden)
+	guest.send(msg{"type": "setMediaControl", "mode": "everyone"})
+	guest.expectError(errForbidden)
+
+	host.send(msg{"type": "setMediaControl", "mode": "everyone"})
+	r := guest.until("mediaControl everyone", func(r msg) bool { return r["mediaControl"] == "everyone" })
+	if r["control"] != "host" || actionKind(r) != "" {
+		t.Fatalf("after setMediaControl: %v", r)
+	}
+	host.send(msg{"type": "setMediaControl", "mode": "everyone"}) // unchanged: no snapshot
+	host.send(msg{"type": "ping", "id": 1})
+	host.expect("pong")
+
+	guest.setMedia(movie, 0)
+	for _, c := range []*client{host, guest} {
+		if r := c.expectMedia(); r["action"].(msg)["by"] != guest.peerID {
+			t.Fatalf("guest setMedia: %v", r)
+		}
+	}
+	guest.send(msg{"type": "clearMedia"})
+	if r := guest.expectMedia(); r["media"] != nil || r["action"].(msg)["by"] != guest.peerID {
+		t.Fatalf("guest clearMedia: %v", r)
+	}
+	guest.send(msg{"type": "play"}) // control stays host
+	guest.expectError(errForbidden)
+}
+
 func TestStallWait(t *testing.T) {
 	cfg := testConfig()
 	cfg.TimerScale = 0.1 // stallGraceMs 50, stallReleaseMs 40
@@ -408,10 +446,12 @@ func TestHostPromotion(t *testing.T) {
 	host, member := tr.dial(), tr.dial()
 	host.create("Host", "Test/1.0")
 	member.join(host.code, "Member")
+	host.send(msg{"type": "setMediaControl", "mode": "everyone"})
+	member.until("mediaControl everyone", func(r msg) bool { return r["mediaControl"] == "everyone" })
 	host.ws.Close()
 	start := time.Now()
 	r := member.until("promotion", func(r msg) bool { return hostOf(r) == member.peerID })
-	if a := r["action"].(msg); a["kind"] != "host" || a["by"] != nil {
+	if a := r["action"].(msg); a["kind"] != "host" || a["by"] != nil || r["mediaControl"] != "everyone" {
 		t.Fatalf("promotion: %v", r)
 	}
 	if d := time.Since(start); d < 250*time.Millisecond {

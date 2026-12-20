@@ -194,17 +194,20 @@ The offset you set with `setOffset` applies only to your own player. It is an in
 
 ### Host controls
 
-Only the host may use these.
+Only the host may use these, except `setMedia` and `clearMedia`: those need `canSetMedia`, which is true for the host, and for anyone while the room's `mediaControl` is `everyone`.
 
 | Member | What it does |
 |---|---|
 | `setMedia(media: Media, ref: T, positionMs?: number, autoplay?: boolean): void` | Shares a title, with `ref` for your own file of it. |
 | `clearMedia(): void` | Stops the media. |
 | `setControl(mode: Control): void` | Sets who may play, pause, seek and set the rate. |
+| `setMediaControl(mode: Control): void` | Sets who may set and clear the media. |
 | `transferHost(peerId: string): void` | Makes another participant the host. |
 | `kick(peerId: string): void` | Removes a participant from the room. |
 | `lock(locked: boolean): void` | Refuses or allows new joins. |
 | `end(): void` | Ends the room for everyone. |
+
+Automatic choices such as playing the next episode when one ends should stay with the host (`isHost`), even when everyone may set the media, so that only one party sends them.
 
 ### Party state
 
@@ -226,6 +229,7 @@ Only the host may use these.
 | `me` | Your own entry among the participants. |
 | `isHost` | Whether you are the host. |
 | `canControl` | Whether you may control playback. |
+| `canSetMedia` | Whether you may set and clear the media. |
 
 ### Events
 
@@ -292,7 +296,7 @@ When the player refuses to start, `play` throws. The common case is a browser bl
 
 Call `attachPlayer(player, ref)` each time you open a file. Call it again after the party ends with an `ended` event, because the end releases the player.
 
-As host, you can call `setMedia` and attach in either order. Pass `autoplay` false to start the media paused: the room loads it at `positionMs`, then pauses there instead of playing. `room.autoplay` is false while such a room waits. If a `setMedia` is lost to a dropped connection, the SDK sends it again after the resume, as long as the party is still host.
+When you set the media, you can call `setMedia` and attach in either order. Pass `autoplay` false to start the media paused: the room loads it at `positionMs`, then pauses there instead of playing. `room.autoplay` is false while such a room waits. If a `setMedia` is lost to a dropped connection, the SDK sends it again after the resume, as long as the party may still set the media.
 
 Call `detachPlayer` when the user leaves the player or the app goes to the background. Await it, or `close()`, before you dispose of a player.
 

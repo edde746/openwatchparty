@@ -56,6 +56,7 @@ type roomRecord struct {
 	PositionMs   int64               `json:"positionMs"` // P at the time of writing
 	Rate         float64             `json:"rate"`
 	Control      string              `json:"control"`
+	MediaControl string              `json:"mediaControl,omitempty"` // absent in records written before it existed: host
 	Locked       bool                `json:"locked"`
 	PeerSeq      int                 `json:"peerSeq"`
 	Participants []participantRecord `json:"participants"` // join order
@@ -163,7 +164,7 @@ func (st *store) logError(what string, err error) {
 func (r *Room) record(now int64) roomRecord {
 	rec := roomRecord{
 		Code: r.code, CreatedAt: r.createdAt.UnixMilli(), Rev: r.rev, Epoch: r.epoch,
-		PositionMs: r.position(now), Rate: r.rate, Control: r.control, Locked: r.locked, PeerSeq: r.peerSeq,
+		PositionMs: r.position(now), Rate: r.rate, Control: r.control, MediaControl: r.mediaControl, Locked: r.locked, PeerSeq: r.peerSeq,
 		Participants: make([]participantRecord, len(r.participants)),
 	}
 	if r.media != nil {
@@ -265,8 +266,12 @@ func (s *Server) restoreRoom(rec *roomRecord, now int64, wall time.Time) (*Room,
 	}
 	createdMs := min(rec.CreatedAt, wallMs)
 	age := maxAgeMs - (wallMs - createdMs)
+	if rec.MediaControl == "" {
+		rec.MediaControl = controlHost
+	}
 	if rec.Rev < 1 || rec.Epoch < 0 || !(rec.Rate >= minRate && rec.Rate <= maxRate) ||
-		(rec.Control != controlHost && rec.Control != controlEveryone) || rec.PeerSeq < 0 ||
+		(rec.Control != controlHost && rec.Control != controlEveryone) ||
+		(rec.MediaControl != controlHost && rec.MediaControl != controlEveryone) || rec.PeerSeq < 0 ||
 		len(rec.Participants) < 1 {
 		return nil, errors.New("bad room fields")
 	}
@@ -274,7 +279,7 @@ func (s *Server) restoreRoom(rec *roomRecord, now int64, wall time.Time) (*Room,
 	r.mu.Lock() // the timers armed below run under r.mu
 	defer r.mu.Unlock()
 	r.createdAt = time.UnixMilli(createdMs)
-	r.rev, r.epoch, r.rate, r.control, r.locked, r.peerSeq = rec.Rev, rec.Epoch, rec.Rate, rec.Control, rec.Locked, rec.PeerSeq
+	r.rev, r.epoch, r.rate, r.control, r.mediaControl, r.locked, r.peerSeq = rec.Rev, rec.Epoch, rec.Rate, rec.Control, rec.MediaControl, rec.Locked, rec.PeerSeq
 	if rec.Media != nil {
 		media := json.RawMessage(*rec.Media)
 		duration, err := validateMedia(media)

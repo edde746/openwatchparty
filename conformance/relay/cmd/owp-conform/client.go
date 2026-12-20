@@ -158,8 +158,10 @@ func (c *Client) readLoop() {
 					c.revViolations = append(c.revViolations, fmt.Sprintf("joined.room carries %s", k))
 				}
 			}
-			if v := autoplayViolation(room); v != "" {
-				c.revViolations = append(c.revViolations, "joined.room "+v)
+			for _, v := range []string{autoplayViolation(room), mediaControlViolation(room)} {
+				if v != "" {
+					c.revViolations = append(c.revViolations, "joined.room "+v)
+				}
 			}
 			c.prevRev = int64(num(room, "rev"))
 			c.latest = room
@@ -182,10 +184,12 @@ func (c *Client) readLoop() {
 }
 
 // checkRoom checks what a room carries besides the snapshot: media exactly when its epoch is new (§8.3), and an
-// action, when present, with a kind and a by (§9.1), and the autoplay rule of §9.1. Called under revMu.
+// action, when present, with a kind and a by (§9.1), and the autoplay and mediaControl rules of §9.1. Called under revMu.
 func (c *Client) checkRoom(room, prev Msg) {
-	if v := autoplayViolation(room); v != "" {
-		c.revViolations = append(c.revViolations, fmt.Sprintf("rev %v: %s", room["rev"], v))
+	for _, v := range []string{autoplayViolation(room), mediaControlViolation(room)} {
+		if v != "" {
+			c.revViolations = append(c.revViolations, fmt.Sprintf("rev %v: %s", room["rev"], v))
+		}
 	}
 	if prev != nil {
 		_, has := room["media"]
@@ -215,6 +219,15 @@ func autoplayViolation(room Msg) string {
 		return fmt.Sprintf("autoplay %v in phase %s", v, str(room, "phase"))
 	}
 	return ""
+}
+
+// mediaControlViolation describes a snapshot's mediaControl that breaks §9.1: when present, host or everyone.
+func mediaControlViolation(room Msg) string {
+	v, has := room["mediaControl"]
+	if s, _ := v.(string); !has || s == "host" || s == "everyone" {
+		return ""
+	}
+	return fmt.Sprintf("mediaControl %v", v)
 }
 
 func (c *Client) addViolation(s string) {

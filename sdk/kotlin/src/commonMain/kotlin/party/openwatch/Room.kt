@@ -168,6 +168,8 @@ public data class Room(
     val participants: List<Participant>,
     /** False when the room pauses instead of playing once [waitingOn] empties (SPEC.md §9.1); true otherwise. */
     val autoplay: Boolean = true,
+    /** Who may share and stop media: the host alone, or any participant (SPEC.md §7.18). A missing one is [Control.HOST]. */
+    val mediaControl: Control = Control.HOST,
 ) {
     internal companion object {
         private val PEER_ID = Regex("^[A-Za-z0-9_-]{1,16}$")
@@ -178,7 +180,7 @@ public data class Room(
          * beyond 604800000 either way), `rate` outside 0.5–2.0, an unknown value of a closed enum, a bad peer ID,
          * `name` or `client`, other than exactly one host, a repeated peer ID in `waitingOn` or a non-empty one outside
          * `waiting`, `autoplay` false outside `waiting`, or an `idle` room away from position 0. A missing `autoplay`
-         * is true. Unknown members are ignored.
+         * is true, and a missing `mediaControl` is `host`. Unknown members are ignored.
          */
         fun fromJson(json: JsonElement?): Room? {
             val o = json.asObject() ?: return null
@@ -204,6 +206,7 @@ public data class Room(
                 waitingOn = waitingOn,
                 participants = participants,
                 autoplay = autoplay,
+                mediaControl = o["mediaControl"]?.let { Control.of(it.asString()) ?: return null } ?: Control.HOST,
             )
         }
 

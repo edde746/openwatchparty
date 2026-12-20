@@ -248,7 +248,7 @@ A call step is `{"call": api, "id"?, …args}`. These are the calls, with their 
 | Room | `create`, `join{code,create?}`, `leave`, `end`, `close` |
 | Media | `setMedia{media,ref,positionMs?,autoplay?}`, `clearMedia` |
 | Playback | `play`, `pause`, `seek{ms}`, `setRate{rate}`, `setOffset{ms}` |
-| Host | `setControl{mode}`, `lock{locked}`, `kick{peerId}`, `transferHost{peerId}` |
+| Host | `setControl{mode}`, `setMediaControl{mode}`, `lock{locked}`, `kick{peerId}`, `transferHost{peerId}` |
 | Matching | `choose{candidate}`, `acceptMismatch`, `declineMismatch`, `resolveAgain` |
 | Player | `attachPlayer{player,ref}`, `detachPlayer{player?}`, `playerChanged` |
 | Relays | `refresh` (`Relays.refresh()`) |
@@ -340,7 +340,7 @@ In `done`, `value` is `create`'s code, or `choose`'s or `refresh`'s boolean. `er
 
 | Member | Value |
 |---|---|
-| `connection`, `peerId`, `offsetMs`, `player`, `endReason`, `isHost`, `canControl` | Its value. |
+| `connection`, `peerId`, `offsetMs`, `player`, `endReason`, `isHost`, `canControl`, `canSetMedia` | Its value. |
 | `room` | `rev`, or null. |
 | `autoplay` | `room.autoplay`, or null without a room. |
 | `media` | `title`, or null. |

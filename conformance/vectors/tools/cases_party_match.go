@@ -209,6 +209,58 @@ func partyMatchTraces() []Case {
 		add(tr)
 	}
 
+	// SDK.md §8, §9.1, §12, SPEC.md §11.3: under mediaControl host a guest is no media setter: setMedia and clearMedia
+	// fail forbidden and send nothing, clearMedia also without media. A room with mediaControl everyone makes the guest
+	// a media setter, but no controller under control host. Its setMedia goes out, and the epoch it starts, with the
+	// guest's own action, is own media with choice "" and its ref; clearMedia goes out then.
+	{
+		tr := newTrace("a guest sets and clears media only while mediaControl is everyone, which doesn't make it a controller", setup())
+		room := newRoom(4, 990_000, ben, ann)
+		tr.guestJoined(trCode, room, nil)
+		tr.do(call("setMedia", "id", "c2", "media", heat(), "ref", "heat"), out{
+			Done:  objs(done("c2", "error", "forbidden")),
+			State: state("canSetMedia", false),
+		})
+		tr.do(call("clearMedia", "id", "c3"), out{Done: objs(done("c3", "error", "forbidden"))})
+		room.Rev, room.MediaControl = 5, "everyone"
+		tr.do(recv(room.msg()), out{State: state("room", 5, "canSetMedia", true, "canControl", false)})
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(setMediaMsg(heat()))})
+		room.Rev, room.Epoch, room.AtMs = 6, 1, tr.relayNow()
+		tr.do(recv(mediaRoom(room, heat(), "ann")), out{
+			Event: objs(evAction("media", "ann", true, 6)),
+			Send:  objs(tr.status(1, "loading", matchOf("matched", 0))),
+			State: state("room", 6, "media", "Heat", "match", matchOf("matched", 0), "choice", choice("", "heat")),
+		})
+		tr.do(call("clearMedia"), out{Send: objs(o("type", "clearMedia"))})
+		add(tr)
+	}
+
+	// SDK.md §8, §9.1, §10.2, SPEC.md §11.3: a guest media setter's setMedia called while one is in flight waits, and
+	// goes out when Heat's epoch answers the one in flight under mediaControl everyone. A further Heat waits behind
+	// Ronin. Ben's setMediaControl host reaches the relay first, so its room makes the guest no media setter and the
+	// relay refuses Ronin. That refusal answers Ronin, and the waiting Heat is dropped.
+	{
+		tr := newTrace("a guest's waiting setMedia goes out while it is a media setter and is dropped once mediaControl is host", setup())
+		room := newRoom(4, 990_000, ben, ann)
+		room.MediaControl = "everyone"
+		tr.guestJoined(trCode, room, nil)
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(setMediaMsg(heat()))})
+		tr.do(call("setMedia", "media", ronin(), "ref", "ronin"), out{})
+		room.Rev, room.Epoch, room.Phase, room.AtMs, room.WaitingOn = 5, 1, "waiting", tr.relayNow(), []string{"ben", "ann"}
+		tr.do(recv(room.withMedia(heat()).acted("media", "ann").msg()), out{
+			Event: objs(evAction("media", "ann", true, 5)),
+			Send:  objs(setMediaMsg(ronin()), tr.status(1, "loading", matchOf("matched", 0))),
+			State: state("room", 5, "media", "Heat", "choice", choice("", "heat"), "canSetMedia", true),
+		})
+		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{})
+		room.Rev, room.MediaControl = 6, "host"
+		tr.do(recv(room.msg()), out{State: state("room", 6, "canSetMedia", false)})
+		tr.do(recv(o("type", "error", "code", "forbidden", "message", "Not allowed", "re", "setMedia")), out{
+			Event: objs(o("type", "error", "code", "forbidden", "re", "setMedia")),
+		})
+		add(tr)
+	}
+
 	// SDK.md §9.1, §10.2, §11.1: a former host's own epoch keeps its choice after transferHost and detachPlayer (player
 	// idle, away); attachPlayer with the setMedia ref binds it again.
 	{

@@ -478,16 +478,16 @@ final class WatchParty<T> {
     _epoch = joined.room.epoch;
     // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
     // reached the room, or a clear followed it. After a clear it isn't sent again, and a waiting one, made after the
-    // clear, is in flight in its place. Otherwise the host sends it again and a waiting one keeps waiting; a guest
-    // drops both (SDK.md §10.2, §14). Either goes out after the status.
+    // clear, is in flight in its place. Otherwise a media setter sends it again and a waiting one keeps waiting;
+    // anyone else drops both (SDK.md §10.2, §14). Either goes out after the status.
     _SetMedia<T>? next;
     if (_pendingSetMedia != null) {
-      final hosting = joined.room.participant(joined.peerId)?.host ?? false;
+      final setter = _setsMedia(joined.room, joined.peerId);
       final answered = newEpoch && joined.media != null && joined.media == _own?.media;
       if (answered || _setMediaCleared) {
         next = _takeWaitingSetMedia();
         _pendingSetMedia = next?.message;
-      } else if (!hosting) {
+      } else if (!setter) {
         _pendingSetMedia = null;
         _waitingSetMedia = null;
       }
@@ -957,7 +957,7 @@ final class WatchParty<T> {
 
   /// Attaches the app's [player], which has the file of [ref] open.
   ///
-  /// [ref] is normally the ref of [PartyState.choice]. As host, it can also be the ref passed to [setMedia].
+  /// [ref] is normally the ref of [PartyState.choice]. After [setMedia], it can also be the ref passed to it.
   ///
   /// The SDK commands the player only while all of these hold:
   ///
@@ -1479,11 +1479,12 @@ final class WatchParty<T> {
     _hold('rate', (room) => room.rate == rate);
   }
 
-  /// Plays [media] in the room from [positionMs] of the host's own file.
+  /// Plays [media] in the room from [positionMs] of this party's own file.
   ///
   /// With [autoplay] false, the room loads [media] and then pauses instead of playing once everyone is ready.
   ///
-  /// Only the host may call this. [ref] is the app's value that reopens that file.
+  /// Only a media setter may call this: the host, or anyone while [Room.mediaControl] is `everyone`
+  /// ([PartyState.canSetMedia]). [ref] is the app's value that reopens that file.
   ///
   /// While the room plays [media], [PartyState.choice] is a candidate with id `""`, this [ref] and the media's
   /// `durationMs`. It stays so after a host transfer or [detachPlayer], so a former host returns to the file like a
@@ -1493,11 +1494,11 @@ final class WatchParty<T> {
   /// or after this call.
   ///
   /// The party keeps its own copy of [media], so changing its maps afterwards changes nothing. A `setMedia` lost on a
-  /// dropped connection is sent again once the party resumes, as long as the party is still host. One `setMedia` is
+  /// dropped connection is sent again once the party resumes, as long as the party is still a media setter. One `setMedia` is
   /// in flight at a time: a call before the relay answered the last one waits, and the latest such call goes out once
   /// it is answered.
   void setMedia(Media media, T ref, {int positionMs = 0, bool autoplay = true}) {
-    _checkHost();
+    _checkMediaSetter();
     final problem = checkMedia(media);
     if (problem != null) throw PartyException(ErrorCode.invalidMessage, problem);
     if (positionMs < 0 || positionMs > maxSafeInt) {
@@ -1526,9 +1527,9 @@ final class WatchParty<T> {
 
   /// Stops the media, and the room goes idle.
   ///
-  /// Only the host may call this. A [setMedia] waiting for the one in flight is dropped.
+  /// Only a media setter may call this ([PartyState.canSetMedia]). A [setMedia] waiting for the one in flight is dropped.
   void clearMedia() {
-    _checkHost();
+    _checkMediaSetter();
     _waitingSetMedia = null;
     // A resume then doesn't send the one in flight again (SDK.md §14).
     if (_pendingSetMedia != null) _setMediaCleared = true;
@@ -1544,12 +1545,17 @@ final class WatchParty<T> {
   }
 
   /// Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
-  /// list this party as host (SDK.md §10.2).
+  /// make this party a media setter (SDK.md §10.2).
   _SetMedia<T>? _takeWaitingSetMedia() {
     final waiting = _waitingSetMedia;
     _waitingSetMedia = null;
-    final hosting = _room?.participant(_peerId!)?.host ?? false;
-    return hosting ? waiting : null;
+    return _setsMedia(_room!, _peerId!) ? waiting : null;
+  }
+
+  /// Whether [peerId] may set the media in [room]: the host, or any participant while media control is `everyone`.
+  static bool _setsMedia(Room room, String peerId) {
+    final me = room.participant(peerId);
+    return me != null && (me.host || room.mediaControl == Control.everyone);
   }
 
   /// Sets who may play, pause, seek and set the rate.
@@ -1558,6 +1564,14 @@ final class WatchParty<T> {
   void setControl(Control mode) {
     _checkHost();
     _send({'type': 'setControl', 'mode': mode.name});
+  }
+
+  /// Sets who may set and clear the media.
+  ///
+  /// Only the host may call this.
+  void setMediaControl(Control mode) {
+    _checkHost();
+    _send({'type': 'setMediaControl', 'mode': mode.name});
   }
 
   /// Makes [peerId] the host.
@@ -1627,6 +1641,11 @@ final class WatchParty<T> {
     _checkMember();
     if (_media == null) throw const PartyException(ErrorCode.invalidMessage, 'the room has no media');
     if (!_state.canControl) throw const PartyException(ErrorCode.forbidden, 'only controllers may do this');
+  }
+
+  void _checkMediaSetter() {
+    _checkMember();
+    if (!_state.canSetMedia) throw const PartyException(ErrorCode.forbidden, 'only media setters may do this');
   }
 
   void _checkHost() {

@@ -562,17 +562,17 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         let starts = !resumed || joined.room.epoch != epoch || !sameMedia
         // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
         // reached the room, or a clear followed it. After a clear it isn't sent again, and a waiting one, made after
-        // the clear, is in flight in its place. Otherwise the host sends it again and a waiting one keeps waiting; a
-        // guest gives both up (SDK.md §10.2, §14). Either goes out after the status.
+        // the clear, is in flight in its place. Otherwise a media setter sends it again and a waiting one keeps
+        // waiting; any other party gives both up (SDK.md §10.2, §14). Either goes out after the status.
         var next: SetMediaCall?
         if pendingSetMedia != nil {
-            let isHost = joined.room.participants.contains { $0.peerId == joined.peerId && $0.host }
+            let isMediaSetter = joined.room.isMediaSetter(joined.peerId)
             var answered = false
             if starts, let received = joined.media, let own { answered = received.sameDescriptor(as: own.media) }
             if answered || setMediaCleared {
                 next = takeWaitingSetMedia()
                 pendingSetMedia = next?.text
-            } else if !isHost {
+            } else if !isMediaSetter {
                 pendingSetMedia = nil
                 waitingSetMedia = nil
             }
@@ -909,7 +909,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
 
     /// Tells the party that the user's player `player` has the file `ref` open.
     ///
-    /// `ref` is normally `state.choice.ref` as published. As host, it can also be the `ref` passed to `setMedia`.
+    /// `ref` is normally `state.choice.ref` as published. After `setMedia`, it can also be the `ref` passed to it.
     ///
     /// The party follows the room on the player, which binds it, whenever all of these hold (SDK.md §10.2):
     ///
@@ -1395,9 +1395,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         step()
     }
 
-    /// Shares `media` with the room, starting at `positionMs` of the host's own file.
+    /// Shares `media` with the room, starting at `positionMs` of this party's own file.
     ///
-    /// Only the host shares media. `ref` is the app's value that reopens the host's file.
+    /// Only a media setter shares media (`state.canSetMedia`): the host, or anyone while the room's `mediaControl` is
+    /// `everyone`. `ref` is the app's value that reopens the sender's file.
     ///
     /// Whenever the room plays `media`, `state.choice` is a candidate with id `""`, `ref` and the descriptor's duration
     /// (SDK.md §9.1). This holds also after this party hands over host. The app opens that choice like any other, and a
@@ -1412,7 +1413,7 @@ public final class WatchParty<Ref: Equatable & Sendable> {
     ///   refuses `media`, or when `positionMs` is negative or beyond 2^53 − 1.
     public func setMedia(_ media: Media, ref: Ref, positionMs: Int64 = 0, autoplay: Bool = true) throws {
         try requireMember()
-        try requireHost()
+        try requireMediaSetter()
         if let problem = checkMedia(media) { throw PartyError(.invalidMessage, problem) }
         guard (0...Owp.maxInt).contains(positionMs) else {
             throw PartyError(.invalidMessage, "positionMs is negative or beyond 2^53 − 1")
@@ -1433,10 +1434,11 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         requestStatus()
     }
 
-    /// Stops the media, as host. A `setMedia` waiting for the one in flight is dropped (SDK.md §10.2).
+    /// Stops the media. Only a media setter may (`state.canSetMedia`). A `setMedia` waiting for the one in flight is
+    /// dropped (SDK.md §10.2).
     public func clearMedia() throws {
         try requireMember()
-        try requireHost()
+        try requireMediaSetter()
         waitingSetMedia = nil
         // A resume then doesn't send the one in flight again (SDK.md §14).
         if pendingSetMedia != nil { setMediaCleared = true }
@@ -1451,19 +1453,25 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         send(call.text)
     }
 
-    /// Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
-    /// list this party as host (SDK.md §10.2).
+    /// Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when this party isn't a
+    /// media setter in the snapshot (SDK.md §10.2).
     private func takeWaitingSetMedia() -> SetMediaCall? {
         let waiting = waitingSetMedia
         waitingSetMedia = nil
-        let isHost = room?.participants.contains { $0.peerId == peerId && $0.host } ?? false
-        return isHost ? waiting : nil
+        return room?.isMediaSetter(peerId) == true ? waiting : nil
     }
 
     public func setControl(_ mode: Control) throws {
         try requireMember()
         try requireHost()
         send(Out.setControl(mode))
+    }
+
+    /// Sets who may set and clear the media besides the host. Only the host may.
+    public func setMediaControl(_ mode: Control) throws {
+        try requireMember()
+        try requireHost()
+        send(Out.setMediaControl(mode))
     }
 
     public func transferHost(_ peerId: String) throws {
@@ -1513,6 +1521,10 @@ public final class WatchParty<Ref: Equatable & Sendable> {
         if room?.participant(peerId)?.host != true && room?.control != .everyone {
             throw PartyError(.forbidden, "only the host controls playback")
         }
+    }
+
+    private func requireMediaSetter() throws {
+        if room?.isMediaSetter(peerId) != true { throw PartyError(.forbidden, "only a media setter may do this") }
     }
 
     private func requireParticipant(_ peerId: String) throws {

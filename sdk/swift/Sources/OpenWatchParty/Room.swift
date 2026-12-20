@@ -130,6 +130,8 @@ public struct Room: Hashable, Sendable {
     /// False while the room waits to load media that starts paused: once everyone is ready it pauses instead of
     /// playing. True when the snapshot leaves it out.
     public let autoplay: Bool
+    /// Who may set and clear the media, besides the host. The host when the snapshot leaves it out.
+    public let mediaControl: Control
     /// Every participant, connected or not, in join order.
     public let participants: [Participant]
 
@@ -137,7 +139,7 @@ public struct Room: Hashable, Sendable {
     /// member missing or of the wrong type, an int out of range, `rate` outside 0.5–2.0, an unknown value of a closed
     /// enum, a bad peer ID, `name` or `client`, other than exactly one host, a repeated peer ID in `waitingOn` or a
     /// non-empty one outside `waiting`, an `autoplay` false outside `waiting`, or an `idle` room away from position 0.
-    /// A missing `autoplay` is true. Unknown members are ignored.
+    /// A missing `autoplay` is true and a missing `mediaControl` is `host`. Unknown members are ignored.
     init?(json: JSON?) {
         guard let o = json?.object,
               let phase = o["phase"]?.string.flatMap(Phase.init(rawValue:)),
@@ -169,16 +171,22 @@ public struct Room: Hashable, Sendable {
             guard let b = a.bool, b || phase == .waiting else { return nil }
             autoplay = b
         }
+        var mediaControl = Control.host
+        if let m = o["mediaControl"] {
+            guard let c = m.string.flatMap(Control.init(rawValue:)) else { return nil }
+            mediaControl = c
+        }
         self.init(
             rev: rev, code: code, epoch: epoch, phase: phase, positionMs: positionMs, atMs: atMs, rate: rate,
-            control: control, locked: locked, waitingOn: waitingOn, autoplay: autoplay,
+            control: control, locked: locked, waitingOn: waitingOn, autoplay: autoplay, mediaControl: mediaControl,
             participants: participants
         )
     }
 
     init(
         rev: Int64, code: String, epoch: Int64, phase: Phase, positionMs: Int64, atMs: Int64, rate: Double,
-        control: Control, locked: Bool, waitingOn: [String], autoplay: Bool, participants: [Participant]
+        control: Control, locked: Bool, waitingOn: [String], autoplay: Bool, mediaControl: Control,
+        participants: [Participant]
     ) {
         self.rev = rev
         self.code = code
@@ -191,7 +199,15 @@ public struct Room: Hashable, Sendable {
         self.locked = locked
         self.waitingOn = waitingOn
         self.autoplay = autoplay
+        self.mediaControl = mediaControl
         self.participants = participants
+    }
+
+    /// Whether `peerId` may set and clear the media: it is the host, or a participant while `mediaControl` is
+    /// `everyone`.
+    func isMediaSetter(_ peerId: String?) -> Bool {
+        guard let me = participants.first(where: { $0.peerId == peerId }) else { return false }
+        return me.host || mediaControl == .everyone
     }
 
     private static func participant(_ json: JSON) -> Participant? {
