@@ -421,7 +421,7 @@ type command struct {
 
 var roomCommands = map[string]bool{
 	"status": true, "play": true, "pause": true, "seek": true, "rate": true, "setMedia": true, "clearMedia": true,
-	"setControl": true, "transferHost": true, "kick": true, "lock": true, "leave": true, "end": true,
+	"setControl": true, "setMediaControl": true, "transferHost": true, "kick": true, "lock": true, "leave": true, "end": true,
 }
 
 func parseCommand(typ string, f fields) (*command, *relayError) {
@@ -451,7 +451,7 @@ func parseCommand(typ string, f fields) (*command, *relayError) {
 		cmd.positionMs, cmd.hasPosition = a.optInteger("positionMs", 0)
 		_, present := f["autoplay"]
 		cmd.autoplay = !present || a.boolean("autoplay")
-	case "setControl":
+	case "setControl", "setMediaControl":
 		cmd.mode = a.enum("mode", controlHost, controlEveryone)
 	case "transferHost", "kick":
 		cmd.peerID = a.str("peerId")
@@ -687,6 +687,7 @@ type snapshot struct {
 	AtMs         int64             `json:"atMs"`
 	Rate         float64           `json:"rate"`
 	Control      string            `json:"control"`
+	MediaControl string            `json:"mediaControl"`
 	Locked       bool              `json:"locked"`
 	WaitingOn    []string          `json:"waitingOn"`
 	Autoplay     bool              `json:"autoplay"`

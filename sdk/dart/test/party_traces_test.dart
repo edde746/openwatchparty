@@ -533,6 +533,8 @@ final class _Run {
           party.setOffset(s['ms'] as int);
         case 'setControl':
           party.setControl(Control.values.byName(s['mode'] as String));
+        case 'setMediaControl':
+          party.setMediaControl(Control.values.byName(s['mode'] as String));
         case 'lock':
           party.lock(s['locked'] as bool);
         case 'kick':
@@ -629,6 +631,7 @@ final class _Run {
       'endReason' => state.endReason?.name,
       'isHost' => state.isHost,
       'canControl' => state.canControl,
+      'canSetMedia' => state.canSetMedia,
       'roomPositionMs' => party.roomPositionMs(),
       _ => fail('unknown state field $field'),
     };

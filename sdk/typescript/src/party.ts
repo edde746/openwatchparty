@@ -382,7 +382,7 @@ export class WatchParty<T = unknown> {
   /**
    * Attaches the app's player, together with `ref`, the `ref` of the file the player has open.
    *
-   * `ref` is normally `state.choice.ref`. As host, it is the `ref` passed to `setMedia`. Call `attachPlayer` once per
+   * `ref` is normally `state.choice.ref`. After `setMedia`, it is the `ref` passed to it. Call `attachPlayer` once per
    * file the player opens.
    *
    * The SDK follows the room with this player only while `state.choice.ref === ref` and the current media matched
@@ -630,7 +630,8 @@ export class WatchParty<T = unknown> {
   }
 
   /**
-   * As host, shares the media this party plays, starting at `positionMs` of its own file.
+   * As a media setter (`canSetMedia`: the host, or anyone while `mediaControl` is `everyone`), shares the media this
+   * party plays, starting at `positionMs` of its own file.
    *
    * `ref` is the app's value that reopens that file. While the room plays this descriptor, `state.choice` is a
    * candidate with id `""` and this `ref`. A player attached with this `ref` follows the room once the media arrives.
@@ -643,7 +644,7 @@ export class WatchParty<T = unknown> {
    */
   setMedia(media: Media, ref: T, positionMs = 0, autoplay = true): void {
     this.#member();
-    this.#needHost();
+    this.#needMediaSetter();
     const own = sendableMedia(media);
     if (!Number.isSafeInteger(positionMs) || positionMs < 0) {
       throw new PartyError("invalid_message", "positionMs must be an integer ≥ 0");
@@ -659,10 +660,13 @@ export class WatchParty<T = unknown> {
     this.#changed();
   }
 
-  /** As host, stops the media. A `setMedia` waiting for the one in flight is dropped (SDK.md §10.2). */
+  /**
+   * As a media setter (`canSetMedia`), stops the media. A `setMedia` waiting for the one in flight is dropped (SDK.md
+   * §10.2).
+   */
   clearMedia(): void {
     this.#member();
-    this.#needHost();
+    this.#needMediaSetter();
     this.#waitingSetMedia = null;
     // A resume then doesn't send the one in flight again (SDK.md §14).
     if (this.#pendingSetMedia) this.#setMediaCleared = true;
@@ -675,6 +679,14 @@ export class WatchParty<T = unknown> {
     this.#needHost();
     if (mode !== "host" && mode !== "everyone") throw new PartyError("invalid_message", "mode must be host or everyone");
     this.#link!.send({ type: "setControl", mode });
+  }
+
+  /** As host, sets who may set and clear the media. */
+  setMediaControl(mode: Control): void {
+    this.#member();
+    this.#needHost();
+    if (mode !== "host" && mode !== "everyone") throw new PartyError("invalid_message", "mode must be host or everyone");
+    this.#link!.send({ type: "setMediaControl", mode });
   }
 
   /** As host, makes another participant the host. */
@@ -913,12 +925,12 @@ export class WatchParty<T = unknown> {
     if (own !== null) {
       // A new epoch with the descriptor in flight answers it; otherwise it never reached the room, or a clear followed
       // it. After a clear it isn't sent again, and a waiting one, made after the clear, goes out in its place.
-      // Otherwise the host sends it again after the status, and a waiting one keeps waiting. A guest drops both
+      // Otherwise a media setter sends it again after the status, and a waiting one keeps waiting. Others drop both
       // (SDK.md §14).
-      const host = joined.room.participants.some((p) => p.peerId === joined.peerId && p.host);
+      const setter = isMediaSetter(joined.room, joined.peerId);
       const answered = newEpoch && joined.media !== null && mediaEquals(joined.media, own.media);
       if (answered || this.#setMediaCleared) send = this.#takeWaitingSetMedia();
-      else if (host) send = own;
+      else if (setter) send = own;
       else this.#waitingSetMedia = null;
       this.#pendingSetMedia = send !== null;
     }
@@ -1125,13 +1137,12 @@ export class WatchParty<T = unknown> {
 
   /**
    * Once the setMedia in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
-   * list this party as host (SDK.md §10.2).
+   * make this party a media setter (SDK.md §10.2).
    */
   #takeWaitingSetMedia(): OwnMedia<T> | null {
     const waiting = this.#waitingSetMedia;
     this.#waitingSetMedia = null;
-    const host = this.#room!.participants.some((p) => p.peerId === this.#peerId && p.host);
-    return waiting !== null && host ? waiting : null;
+    return waiting !== null && isMediaSetter(this.#room, this.#peerId) ? waiting : null;
   }
 
   /** Ends the party (SDK.md §7.4). */
@@ -1718,6 +1729,10 @@ export class WatchParty<T = unknown> {
     if (!this.#state.isHost) throw new PartyError("forbidden", "only the host may do this");
   }
 
+  #needMediaSetter(): void {
+    if (!this.#state.canSetMedia) throw new PartyError("forbidden", "only a media setter may do this");
+  }
+
   #needParticipant(peerId: string): void {
     if (!this.#room?.participants.some((p) => p.peerId === peerId)) {
       throw new PartyError("invalid_message", `no participant ${peerId}`);
@@ -1766,6 +1781,7 @@ export class WatchParty<T = unknown> {
       me,
       isHost,
       canControl: isHost || (me !== null && room?.control === "everyone"),
+      canSetMedia: isMediaSetter(room, this.#peerId),
     });
   }
 
@@ -1811,6 +1827,12 @@ function call<V>(listener: (value: V) => void, value: V): void {
 /** A frozen `{state, deltaMs}`. */
 function matchOf(state: MatchState, deltaMs?: number): Match {
   return Object.freeze(deltaMs === undefined ? { state } : { state, deltaMs });
+}
+
+/** Whether `peerId` may set and clear the media in `room`: the host, or anyone while `mediaControl` is `everyone`. */
+function isMediaSetter(room: Room | null, peerId: string | null): boolean {
+  const me = room?.participants.find((p) => p.peerId === peerId);
+  return me !== undefined && (me.host || room!.mediaControl === "everyone");
 }
 
 /** The adapter's `seekAccuracyMs`: any value that isn't an integer ≥ 0 counts as 0 (SDK.md §16.4). */

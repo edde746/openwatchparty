@@ -54,6 +54,13 @@
         "everyone"
       ]
     },
+    "mediaControl": {
+      "description": "SPEC.md §9.1, §11.3: who may send setMedia and clearMedia. A relay that predates it omits it.",
+      "enum": [
+        "host",
+        "everyone"
+      ]
+    },
     "locked": {
       "type": "boolean"
     },

@@ -542,16 +542,16 @@ public class WatchParty<T> internal constructor(
         val starts = !resumed || joined.room.epoch != epoch || joined.media != media
         // A new epoch with the descriptor in flight answers it, and a waiting one is in flight next. Otherwise it never
         // reached the room, or a clear followed it. After a clear it isn't sent again, and a waiting one, made after
-        // the clear, is in flight in its place. Otherwise the host sends it again and a waiting one keeps waiting; a
-        // guest gives both up (SDK.md §10.2, §14). Either goes out after the status.
+        // the clear, is in flight in its place. Otherwise a media setter sends it again and a waiting one keeps waiting;
+        // anyone else gives both up (SDK.md §10.2, §14). Either goes out after the status.
         var next: SetMediaCall<T>? = null
         if (pendingSetMedia != null) {
-            val hosting = joined.room.participants.any { it.peerId == joined.peerId && it.host }
+            val setter = isMediaSetter()
             val answered = starts && joined.media != null && joined.media == own?.media
             if (answered || setMediaCleared) {
                 next = takeWaitingSetMedia()
                 pendingSetMedia = next?.text
-            } else if (!hosting) {
+            } else if (!setter) {
                 pendingSetMedia = null
                 waitingSetMedia = null
             }
@@ -888,7 +888,7 @@ public class WatchParty<T> internal constructor(
     /**
      * Tells the party that the user's [player] has the file [ref] open.
      *
-     * [ref] is normally `state.choice.ref` as published. As host, it can also be the `ref` passed to [setMedia].
+     * [ref] is normally `state.choice.ref` as published. After [setMedia], it can also be the `ref` passed to it.
      *
      * The party follows the room on the player, which is called binding it (SDK.md §10.2). It binds the player whenever
      * all of these hold, and it re-checks them on every change:
@@ -1421,9 +1421,10 @@ public class WatchParty<T> internal constructor(
     }
 
     /**
-     * Shares [media] with the room, as host.
+     * Shares [media] with the room, as a media setter: the host, or anyone while the room's media control is
+     * [Control.EVERYONE].
      *
-     * The room starts at [positionMs] of the host's own file. [ref] is the app's value that reopens that file.
+     * The room starts at [positionMs] of this party's own file. [ref] is the app's value that reopens that file.
      *
      * With [autoplay] false, the room loads [media] and then pauses at [positionMs] instead of playing once everyone
      * is ready (SPEC.md §7.10).
@@ -1439,7 +1440,7 @@ public class WatchParty<T> internal constructor(
      */
     public fun setMedia(media: Media, ref: T, positionMs: Long = 0, autoplay: Boolean = true) {
         requireMember()
-        requireHost()
+        requireMediaSetter()
         val shared = ownCopy(media)
         checkMedia(shared)?.let { throw PartyException(PartyException.INVALID_MESSAGE, it) }
         if (positionMs !in 0..Owp.MAX_INT) throw PartyException(PartyException.INVALID_MESSAGE, "positionMs is negative or beyond 2^53 − 1")
@@ -1460,10 +1461,14 @@ public class WatchParty<T> internal constructor(
         requestStatus()
     }
 
-    /** Stops the media, as host. A [setMedia] waiting for the one in flight is dropped (SDK.md §10.2). */
+    /**
+     * Stops the media, as a media setter: the host, or anyone while the room's media control is [Control.EVERYONE].
+     *
+     * A [setMedia] waiting for the one in flight is dropped (SDK.md §10.2).
+     */
     public fun clearMedia() {
         requireMember()
-        requireHost()
+        requireMediaSetter()
         waitingSetMedia = null
         // A resume then doesn't send the one in flight again (SDK.md §14).
         if (pendingSetMedia != null) setMediaCleared = true
@@ -1479,19 +1484,26 @@ public class WatchParty<T> internal constructor(
     }
 
     /**
-     * Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when the snapshot doesn't
-     * list this party as host (SDK.md §10.2).
+     * Once the `setMedia` in flight is answered, takes the waiting one to send, or drops it when this party isn't a
+     * media setter in the snapshot (SDK.md §10.2).
      */
     private fun takeWaitingSetMedia(): SetMediaCall<T>? {
         val waiting = waitingSetMedia
         waitingSetMedia = null
-        return waiting?.takeIf { room?.participants?.any { it.peerId == peerId && it.host } == true }
+        return waiting?.takeIf { isMediaSetter() }
     }
 
     public fun setControl(mode: Control) {
         requireMember()
         requireHost()
         send(Out.setControl(mode))
+    }
+
+    /** Sets who may share and stop media, as host: the host alone, or everyone. */
+    public fun setMediaControl(mode: Control) {
+        requireMember()
+        requireHost()
+        send(Out.setMediaControl(mode))
     }
 
     public fun transferHost(peerId: String) {
@@ -1537,6 +1549,16 @@ public class WatchParty<T> internal constructor(
         if (room?.participants?.firstOrNull { it.peerId == peerId }?.host != true) {
             throw PartyException(PartyException.FORBIDDEN, "only the host may do this")
         }
+    }
+
+    /** Whether the snapshot lists this party as host, or as a participant while media control is everyone. */
+    private fun isMediaSetter(): Boolean {
+        val me = room?.participants?.firstOrNull { it.peerId == peerId } ?: return false
+        return me.host || room?.mediaControl == Control.EVERYONE
+    }
+
+    private fun requireMediaSetter() {
+        if (!isMediaSetter()) throw PartyException(PartyException.FORBIDDEN, "only a media setter may do this")
     }
 
     private fun requireController() {

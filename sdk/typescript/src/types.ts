@@ -94,6 +94,8 @@ export interface Room {
   readonly participants: readonly Participant[];
   /** False while the room waits to load media that starts paused (`setMedia` with `autoplay` false). */
   readonly autoplay: boolean;
+  /** Who may set and clear the media: the host alone, or everyone. */
+  readonly mediaControl: Control;
 }
 
 /** One relay of a relay list (SPEC.md §5.2). */
@@ -242,6 +244,8 @@ export interface PartyState<T> {
   readonly isHost: boolean;
   /** True when the party is the host, or when `control` is `everyone`. */
   readonly canControl: boolean;
+  /** True when the party is the host, or when it is in the room and `room.mediaControl` is `everyone`. */
+  readonly canSetMedia: boolean;
 }
 
 /**

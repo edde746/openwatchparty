@@ -66,6 +66,10 @@ enum Out {
 
     static func setControl(_ mode: Control) -> String { message("setControl") { $0.put("mode", mode.rawValue) } }
 
+    static func setMediaControl(_ mode: Control) -> String {
+        message("setMediaControl") { $0.put("mode", mode.rawValue) }
+    }
+
     static func transferHost(_ peerId: String) -> String { message("transferHost") { $0.put("peerId", peerId) } }
 
     static func kick(_ peerId: String) -> String { message("kick") { $0.put("peerId", peerId) } }

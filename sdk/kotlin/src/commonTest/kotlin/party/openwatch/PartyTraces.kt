@@ -554,6 +554,7 @@ private class TraceRun(private val setup: JsonObject) {
                 "setRate" -> party.setRate(s["rate"].asNumber() ?: fail("rate ${s["rate"]}"))
                 "setOffset" -> party.setOffset(s.long("ms"))
                 "setControl" -> party.setControl(Control.entries.firstOrNull { it.wire == s.string("mode") } ?: fail("mode ${s["mode"]}"))
+                "setMediaControl" -> party.setMediaControl(Control.entries.firstOrNull { it.wire == s.string("mode") } ?: fail("mode ${s["mode"]}"))
                 "lock" -> party.lock(s["locked"].asBoolean() ?: fail("locked ${s["locked"]}"))
                 "kick" -> party.kick(s.string("peerId"))
                 "transferHost" -> party.transferHost(s.string("peerId"))
@@ -628,6 +629,7 @@ private class TraceRun(private val setup: JsonObject) {
             "endReason" -> json(state.endReason?.name?.lowercase())
             "isHost" -> json(state.isHost)
             "canControl" -> json(state.canControl)
+            "canSetMedia" -> json(state.canSetMedia)
             "roomPositionMs" -> json(party.roomPositionMs())
             else -> fail("unknown state field $field")
         }

@@ -46,6 +46,7 @@ var scenarios = []scenario{
 	{"§10 Media descriptor", "media_validation", needNothing, scMediaValidation},
 
 	{"§11 Rooms and roles", "control", needNothing, scControl},
+	{"§11 Rooms and roles", "media_control", needNothing, scMediaControl},
 	{"§11 Rooms and roles", "promotion", needNothing, scPromotion},
 	{"§11 Rooms and roles", "promotion_rules", needNothing, scPromotionRules},
 	{"§11 Rooms and roles", "transfer_to_absent", needNothing, scTransferToAbsent},

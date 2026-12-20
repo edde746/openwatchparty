@@ -265,13 +265,14 @@ The offset you set with `setOffset` applies only to your own player. It may be a
 
 ### Host controls
 
-Only the host may use these.
+Only the host may use these, except `setMedia` and `clearMedia`, which need `canSetMedia`: the host, or anyone while `room.mediaControl` is `everyone`.
 
 | Member | What it does |
 |---|---|
 | `setMedia(Media media, T ref, {int positionMs = 0, bool autoplay = true})` | Shares a title, with `ref` for your own file of it. |
 | `clearMedia()` | Stops the media. |
 | `setControl(Control mode)` | Sets who may play, pause, seek and set the rate. |
+| `setMediaControl(Control mode)` | Sets who may set and clear the media. |
 | `transferHost(String peerId)` | Makes another participant the host. |
 | `kick(String peerId)` | Removes a participant from the room. |
 | `lock(bool locked)` | Refuses or allows new joins. |
@@ -301,6 +302,9 @@ Members shown without a return type return `void`. The SDK copies what your app 
 | `me` | Your own entry among the participants. |
 | `isHost` | Whether you are the host. |
 | `canControl` | Whether you may control playback. |
+| `canSetMedia` | Whether you may set and clear the media. |
+
+When anyone may set the media, an app's automatic "up next" should still run only for the host (`isHost`), so that one party starts the next title.
 
 ### Events
 
@@ -345,7 +349,7 @@ When the player refuses to start, `play` throws. The common case is a browser th
 
 Call `attachPlayer(player, ref)` each time you open a file. Call it again after the party ends with an `EndedEvent`, because the end releases the adapter.
 
-As host, you can call `setMedia` and attach in either order. If a `setMedia` is lost to a dropped connection, the SDK sends it again after the resume, as long as the party is still host.
+When you set the media, you can call `setMedia` and attach in either order. If a `setMedia` is lost to a dropped connection, the SDK sends it again after the resume, as long as the party may still set the media.
 
 Call `detachPlayer` when the user leaves the player or the app goes to the background. Await it, or `close()`, before you dispose of the player.
 

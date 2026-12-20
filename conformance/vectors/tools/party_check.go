@@ -19,8 +19,8 @@ import (
 var callArgs = map[string][]string{
 	"create": {}, "join": {"code", "?", "create"}, "leave": {}, "end": {}, "close": {},
 	"setMedia": {"media", "ref", "?", "positionMs", "autoplay"}, "clearMedia": {}, "play": {}, "pause": {},
-	"seek": {"ms"}, "setRate": {"rate"}, "setOffset": {"ms"}, "setControl": {"mode"}, "lock": {"locked"},
-	"kick": {"peerId"}, "transferHost": {"peerId"}, "choose": {"candidate"}, "acceptMismatch": {},
+	"seek": {"ms"}, "setRate": {"rate"}, "setOffset": {"ms"}, "setControl": {"mode"}, "setMediaControl": {"mode"},
+	"lock": {"locked"}, "kick": {"peerId"}, "transferHost": {"peerId"}, "choose": {"candidate"}, "acceptMismatch": {},
 	"declineMismatch": {}, "resolveAgain": {}, "attachPlayer": {"player", "ref"}, "detachPlayer": {"?", "player"},
 	"playerChanged": {}, "refresh": {},
 }
@@ -39,7 +39,7 @@ var stepMembers = map[string][]string{
 var channels = []string{"send", "command", "event", "resolver", "net", "done", "state"}
 
 var stateFields = []string{"connection", "peerId", "room", "autoplay", "media", "match", "choice", "mismatch",
-	"candidates", "offsetMs", "player", "endReason", "isHost", "canControl", "roomPositionMs"}
+	"candidates", "offsetMs", "player", "endReason", "isHost", "canControl", "canSetMedia", "roomPositionMs"}
 
 // eventMembers lists each event type's members besides `type`.
 var eventMembers = map[string][]string{

@@ -12,7 +12,7 @@ Steps 1 to 4 set up every party. Steps 5 and 6 are the host's flow and the guest
 
 The relay runs the room. It holds the room's phase, position and rate, which participant is the host, and the room's settings. The phase is one of `idle`, `paused`, `waiting` or `playing`.
 
-Each client plays its own copy of the media. Room positions are in the timeline of the host's reference file, which is the file whose duration the shared media descriptor carries.
+Each client plays its own copy of the media. Room positions are in the timeline of the reference file: the file of whoever set the media, whose duration the shared media descriptor carries.
 
 ## 1. Create the party
 
@@ -1115,7 +1115,7 @@ Task { for await event in endings where event is EndedEvent { attached = nil } }
 
 ## 5. Host flow: share media
 
-As host, your app shares the media that everyone watches. It describes the file in a media descriptor and sends it with `setMedia`.
+As host, your app shares the media that everyone watches. It describes the file in a media descriptor and sends it with `setMedia`. The host can let every participant share media too, with `setMediaControl("everyone")`. Then `canSetMedia` is true for everyone, and a guest's app shares the same way.
 
 ### Sending the media
 
@@ -1124,6 +1124,7 @@ As host, your app shares the media that everyone watches. It describes the file 
 - Once the file is open, you can call `setMedia` and `attachPlayer` in either order.
 - Both calls take the same `ref`. In TypeScript that means the same object. In Swift it means an equal value, because refs compare with `==`.
 - `clearMedia()` stops the media for everyone.
+- For "up next", advance to the next item on your own only while `isHost` is true, even when everyone has `canSetMedia`. Otherwise every participant's app sends a `setMedia` when the episode ends.
 
 ### Building the descriptor
 
@@ -1268,7 +1269,8 @@ Your app's controls send the user's presses to the party, never straight to the 
 | Calls | Who may make them | Error otherwise |
 |---|---|---|
 | `play`, `pause`, `seek`, `setRate` | A participant with `canControl`, while the room has media. | `invalid_message` without media, `forbidden` without control. |
-| `setControl`, `transferHost`, `kick`, `lock`, `clearMedia`, `end` | The host, with or without media. | `forbidden` |
+| `setMedia`, `clearMedia` | A participant with `canSetMedia`: the host, or anyone while the room's `mediaControl` is `everyone`. | `forbidden` |
+| `setControl`, `setMediaControl`, `transferHost`, `kick`, `lock`, `end` | The host, with or without media. | `forbidden` |
 
 Outside a room, all of these calls throw `not_in_room`.
 
@@ -1281,12 +1283,14 @@ if (party.state.canControl) {
   party.setRate(1.5); // 0.5 to 2.0
 }
 
+if (party.state.canSetMedia) party.clearMedia();
+
 // Host only.
-party.setControl("everyone"); // or "host"
+party.setControl("everyone"); // or "host": who may play, pause, seek and set the rate
+party.setMediaControl("everyone"); // or "host": who may share and stop media
 party.transferHost(peerId);
 party.kick(peerId);
 party.lock(true);
-party.clearMedia();
 party.end();
 
 party.leave(); // ends this session with "left"

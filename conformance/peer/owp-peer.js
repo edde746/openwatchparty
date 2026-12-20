@@ -31,22 +31,23 @@ options:
 
 steps:
   media JSON|@FILE [MS] [paused]
-                          host: share a descriptor, starting at MS; plays a simulated file of its duration; with
-                          paused, the room loads it and then pauses instead of playing
+                          host, or anyone while mediaControl is everyone: share a descriptor, starting at MS; plays a
+                          simulated file of its duration; with paused, the room loads it and then pauses instead of
+                          playing
   file MS|none            change the file this peer finds; with none of its files chosen, search again; with one
                           chosen, play the new file at once (matched or mismatched, no prompt), or keep it for none
   accept | decline        answer the mismatch prompt once it appears
   attach | detach         attach or detach the simulated player (attached by default)
   play | pause | seek MS | rate R | offset MS
   stall MS                the simulated player buffers for MS (the script goes on)
-  control host|everyone | lock on|off | transfer WHO | kick WHO | clear | end | leave
+  control host|everyone | mediacontrol host|everyone | lock on|off | transfer WHO | kick WHO | clear | end | leave
   sleep MS
   wait COND…              until every condition holds, or fail after --timeout
   expect COND…            every condition holds now, or fail
   stay                    stay in the room until it ends or SIGINT
 
-conditions: phase=playing participants=2 waitingOn=0 position=61000~500 rate=1.5 control=everyone locked=true
-  host=WHO connection=connected ended=kicked WHO.player=ready WHO.match=matched WHO.delta=-120 WHO.offset=0
+conditions: phase=playing participants=2 waitingOn=0 position=61000~500 rate=1.5 control=everyone mediaControl=host
+  locked=true host=WHO connection=connected ended=kicked WHO.player=ready WHO.match=matched WHO.delta=-120 WHO.offset=0
   WHO.connected=true me.position=61000~500 me.drift=0~350 (WHO is a name, a peer ID or me)
 
 exit: 0 done, 1 a wait or expect failed, 2 usage, 3 the party failed or ended unexpectedly`;
@@ -58,12 +59,12 @@ class UsageError extends Error {}
 
 const ARITY = {
   media: -1, file: 1, accept: 0, decline: 0, attach: 0, detach: 0, play: 0, pause: 0, seek: 1, rate: 1, offset: 1,
-  stall: 1, control: 1, lock: 1, transfer: 1, kick: 1, clear: 0, end: 0, leave: 0, sleep: 1, wait: -1, expect: -1,
-  stay: 0,
+  stall: 1, control: 1, mediacontrol: 1, lock: 1, transfer: 1, kick: 1, clear: 0, end: 0, leave: 0, sleep: 1, wait: -1,
+  expect: -1, stay: 0,
 };
 const ROOM_KEYS = {
   phase: "text", participants: "number", waitingOn: "number", position: "number", rate: "number", control: "text",
-  locked: "text", host: "text", connection: "text", ended: "text",
+  mediaControl: "text", locked: "text", host: "text", connection: "text", ended: "text",
 };
 const PEER_KEYS = {
   player: "text", match: "text", delta: "number", offset: "number", connected: "text", position: "number", drift: "number",
@@ -164,7 +165,8 @@ function parseStep(name, args) {
     case "seek": case "stall": case "sleep": need(isCount(a), "a number of ms"); step.ms = Number(a); break;
     case "offset": need(/^-?\d+$/.test(a), "a whole number of ms"); step.ms = Number(a); break;
     case "rate": need(Number.isFinite(Number(a)), "a number"); step.rate = Number(a); break;
-    case "control": need(a === "host" || a === "everyone", "host or everyone"); break;
+    case "control":
+    case "mediacontrol": need(a === "host" || a === "everyone", "host or everyone"); break;
     case "lock": need(a === "on" || a === "off", "on or off"); break;
     case "wait": case "expect": step.conds = args.map(parseCond); break;
   }
@@ -382,6 +384,7 @@ function actual(c) {
       case "position": return party.roomPositionMs();
       case "rate": return room?.rate ?? null;
       case "control": return room?.control ?? null;
+      case "mediaControl": return room?.mediaControl ?? null;
       case "locked": return room === null ? null : String(room.locked);
       case "host": return room?.participants.find((p) => p.host) ?? null;
       case "connection": return s.connection;
@@ -497,6 +500,7 @@ function report(prev, s) {
       position: room.positionMs,
       rate: room.rate,
       control: room.control,
+      mediaControl: room.mediaControl,
       locked: room.locked,
       host: room.participants.find((p) => p.host)?.name ?? null,
       participants: room.participants.length,
@@ -635,6 +639,7 @@ async function run(step) {
       return true;
     }
     case "control": act(() => party.setControl(a)); return true;
+    case "mediacontrol": act(() => party.setMediaControl(a)); return true;
     case "lock": act(() => party.lock(a === "on")); return true;
     case "transfer": act(() => party.transferHost(peerIdOf(a))); return true;
     case "kick": act(() => party.kick(peerIdOf(a))); return true;

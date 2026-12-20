@@ -360,6 +360,7 @@ func snapshot(m object) bool {
 		required(m, "atMs", intAtLeast(0)) &&
 		required(m, "rate", rate) &&
 		required(m, "control", oneOf("host", "everyone")) &&
+		optional(m, "mediaControl", oneOf("host", "everyone")) &&
 		required(m, "locked", isBool) &&
 		required(m, "waitingOn", waitingOn) &&
 		optional(m, "autoplay", isBool) &&

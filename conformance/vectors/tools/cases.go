@@ -1614,6 +1614,8 @@ func roomCheckTable() Table {
 	add("holdRev 7", room("holdRev", "7"))
 	add("autoplay false while waiting", room("phase", `"waiting"`, "waitingOn", `["p2"]`, "autoplay", "false"))
 	add("autoplay true while paused", room("phase", `"paused"`, "autoplay", "true"))
+	add("mediaControl everyone", room("mediaControl", `"everyone"`))
+	add("mediaControl host", room("mediaControl", `"host"`))
 
 	add("not an object", `[42]`)
 	for _, k := range []string{"rev", "code", "epoch", "phase", "positionMs", "atMs", "rate", "control", "locked",
@@ -1646,6 +1648,9 @@ func roomCheckTable() Table {
 	add("rate a string", room("rate", `"1.0"`))
 	add("rate null", room("rate", "null"))
 	add("control unknown", room("control", `"all"`))
+	add("mediaControl in upper case", room("mediaControl", `"Everyone"`))
+	add("mediaControl null", room("mediaControl", "null"))
+	add("mediaControl a number", room("mediaControl", "1"))
 	add("locked a string", room("locked", `"false"`))
 	add("locked a number", room("locked", "0"))
 	add("waitingOn not an array", room("phase", `"waiting"`, "waitingOn", `"p2"`))

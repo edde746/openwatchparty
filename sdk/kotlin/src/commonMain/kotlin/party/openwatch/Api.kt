@@ -162,6 +162,13 @@ public data class PartyState<T>(
      * It may when it is the host, or when the room's control is [Control.EVERYONE].
      */
     val canControl: Boolean get() = isHost || (me != null && room?.control == Control.EVERYONE)
+
+    /**
+     * Whether the party may share and stop media.
+     *
+     * It may when it is the host, or when the room's media control is [Control.EVERYONE].
+     */
+    val canSetMedia: Boolean get() = isHost || (me != null && room?.mediaControl == Control.EVERYONE)
 }
 
 /**

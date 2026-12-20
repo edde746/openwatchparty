@@ -272,19 +272,22 @@ The offset you set with `setOffset` applies only to your own player. It may be a
 
 ### Host controls
 
-Only the host may use these.
+Only the host may use these, except `setMedia` and `clearMedia`, which need `canSetMedia`: the host, or anyone while `room.mediaControl` is `Control.EVERYONE`.
 
 | Member | What it does |
 |---|---|
 | `fun setMedia(media: Media, ref: T, positionMs: Long = 0, autoplay: Boolean = true)` | Shares a title, with `ref` for your own file of it. |
 | `fun clearMedia()` | Stops the media. |
 | `fun setControl(mode: Control)` | Sets who may play, pause, seek and set the rate. |
+| `fun setMediaControl(mode: Control)` | Sets who may share and stop media. |
 | `fun transferHost(peerId: String)` | Makes another participant the host. |
 | `fun kick(peerId: String)` | Removes a participant from the room. |
 | `fun lock(locked: Boolean)` | Refuses or allows new joins. |
 | `fun end()` | Ends the room for everyone. |
 
 With `autoplay = false`, the room loads the title and then pauses instead of playing. While it waits, `room.autoplay` is false.
+
+Automatic "up next", where the app shares the next title when one ends, stays with the host: check `isHost`, not `canSetMedia`.
 
 The SDK copies what the app passes in, and it publishes read-only collections.
 
@@ -308,6 +311,7 @@ The SDK copies what the app passes in, and it publishes read-only collections.
 | `me` | Your own entry among the participants. |
 | `isHost` | Whether you are the host. |
 | `canControl` | Whether you may control playback. |
+| `canSetMedia` | Whether you may share and stop media. |
 
 Enum values are upper-case, such as `Phase.PLAYING` and `EndReason.LOST`.
 
@@ -363,7 +367,7 @@ When the player refuses to start, `play` throws. While the player then stays pau
 
 ### Attaching and detaching
 
-Call `attachPlayer(player, ref)` each time you open a file. Call it again after the party ends with `Ended`, because the end releases the player. As host, attach with the `setMedia` ref, before or after `setMedia`.
+Call `attachPlayer(player, ref)` each time you open a file. Call it again after the party ends with `Ended`, because the end releases the player. When you set the media, attach with the `setMedia` ref, before or after `setMedia`.
 
 Call `detachPlayer` when the user leaves the player or the app goes to the background. Join the `Job` it returns, or the one `close()` returns, before you dispose of the player.
 

@@ -214,6 +214,11 @@ public struct PartyState<Ref>: Equatable {
     /// It may when it is the host, or when the room's control is `everyone`.
     public var canControl: Bool { isHost || (me != nil && room?.control == .everyone) }
 
+    /// Whether the party may set and clear the media.
+    ///
+    /// It may when it is the host, or when the room's media control is `everyone`.
+    public var canSetMedia: Bool { isHost || (me != nil && room?.mediaControl == .everyone) }
+
     public static func == (a: PartyState, b: PartyState) -> Bool {
         a.connection == b.connection && a.peerId == b.peerId && a.room == b.room && a.media == b.media
             && a.match == b.match && a.choice === b.choice && a.mismatch == b.mismatch && a.candidates == b.candidates

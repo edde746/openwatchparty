@@ -169,7 +169,7 @@ Every receiver MUST ignore unknown members at every depth. A client MUST ignore 
 
 The relay MUST answer a client message of an unknown type with `unsupported`, as §6.2 says.
 
-The other enums are closed: `phase`, `player`, `match.state`, `control` and the media `kind`. A new value in one of them is v2.
+The other enums are closed: `phase`, `player`, `match.state`, `control`, `mediaControl` and the media `kind`. A new value in one of them is v2.
 
 ### JSON text rules
 
@@ -382,14 +382,15 @@ Every field is required unless marked `?`. Each message's section lists its fiel
 |`pause`|`positionMs`?|controllers|
 |`seek`|`positionMs`|controllers|
 |`rate`|`rate`|controllers|
-|`setMedia`|`media`, `positionMs`?, `autoplay`?|the host|
-|`clearMedia`|—|the host|
+|`setMedia`|`media`, `positionMs`?, `autoplay`?|media setters|
+|`clearMedia`|—|media setters|
 |`setControl`|`mode`|the host|
 |`transferHost`|`peerId`|the host|
 |`kick`|`peerId`|the host|
 |`lock`|`locked`|the host|
 |`leave`|—|members|
 |`end`|—|the host|
+|`setMediaControl`|`mode`|the host|
 
 ### 7.1 `create`
 
@@ -601,7 +602,7 @@ In `paused` and `waiting`, only the rate changes, and it applies when playback s
 |`positionMs`?|int|≥ 0: where the new media starts, 0 by default|
 |`autoplay`?|boolean|whether the room plays once everyone is ready, true by default|
 
-A sender other than the host gets `forbidden`.
+A sender that is not a media setter (§11.3) gets `forbidden`.
 
 Otherwise, the message works in any phase. It has these effects, in order:
 
@@ -618,7 +619,7 @@ As §8.3 says, the `room` this publishes carries the new `media`.
 
 ### 7.11 `clearMedia`
 
-`clearMedia` has no fields. A sender other than the host gets `forbidden`.
+`clearMedia` has no fields. A sender that is not a media setter (§11.3) gets `forbidden`.
 
 When the room has no media, nothing happens: there is no error and no snapshot. Otherwise, the command is *effective*, and it has these effects in order:
 
@@ -688,6 +689,14 @@ The relay removes the sender as §11.6 describes. The sender's connection stays 
 
 Otherwise, the relay sends `closed` with reason `ended` to every connected member, the sender included. The room is deleted as §11.8 describes, and every connection stays open, outside any room.
 
+### 7.18 `setMediaControl`
+
+|field|type|rule|
+|---|---|---|
+|`mode`|string|`host` or `everyone`|
+
+A sender other than the host gets `forbidden`. Otherwise, `mediaControl` becomes `mode`, with the meaning §11.3 gives.
+
 ## 8. Relay → client messages
 
 This section defines the messages the relay sends. The relay sends messages to one connection in the order it produced them. For one event of §9.2, each connection gets at most one snapshot.
@@ -711,7 +720,7 @@ This section defines the messages the relay sends. The relay sends messages to o
 |`you.peerId`|string|§11.1|
 |`you.token`|string|§11.1, kept by the client to `resume`|
 |`room`|object|the snapshot of §9.1, without `type`, `action` or `media`|
-|`media`|object or null|the room's media descriptor exactly as the host sent it, or null without media|
+|`media`|object or null|the room's media descriptor exactly as its sender sent it, or null without media|
 |`serverTime`|int|relay time when the message was sent|
 
 ### 8.2 `room`
@@ -725,11 +734,11 @@ A `room` message is the snapshot. It has `type` `room`, every field of §9.1, an
 
 ### 8.3 Media in `room`
 
-A `room` carries `media` exactly when it is the snapshot that `setMedia` or an effective `clearMedia` publishes, the one whose `epoch` is new. The field then holds the descriptor exactly as the host sent it, or null after `clearMedia`. Every other `room` leaves it out.
+A `room` carries `media` exactly when it is the snapshot that `setMedia` or an effective `clearMedia` publishes, the one whose `epoch` is new. The field then holds the descriptor exactly as its sender sent it, or null after `clearMedia`. Every other `room` leaves it out.
 
 A participant that was disconnected at that moment gets the current media in `joined` when it resumes.
 
-"Exactly as the host sent it", here and in `joined`, means the same JSON value: the same members and values, nested and unknown members included. A relay SHOULD forward the bytes it received.
+"Exactly as its sender sent it", here and in `joined`, means the same JSON value: the same members and values, nested and unknown members included. A relay SHOULD forward the bytes it received.
 
 ### 8.4 `pong`
 
@@ -783,6 +792,7 @@ The snapshot has two schemas: `snapshot.schema.json` for the fields as they appe
   "atMs": 918273645,
   "rate": 1.0,
   "control": "host",
+  "mediaControl": "host",
   "locked": false,
   "waitingOn": [],
   "autoplay": true,
@@ -796,7 +806,7 @@ The snapshot has two schemas: `snapshot.schema.json` for the fields as they appe
 }
 ```
 
-Every field below is always present. A `room` message adds `action` and `media`, as §8.2 shows. A relay that predates `holdRev` or `autoplay` omits that field, as §4 allows. A client reads a missing `autoplay` as true, which is how such a relay behaves.
+Every field below is always present. A `room` message adds `action` and `media`, as §8.2 shows. A relay that predates `holdRev`, `autoplay` or `mediaControl` omits that field, as §4 allows. A client reads a missing `autoplay` as true and a missing `mediaControl` as `host`, which is how such a relay behaves.
 
 |field|type|rule|
 |---|---|---|
@@ -809,6 +819,7 @@ Every field below is always present. A `room` message adds `action` and `media`,
 |`atMs`|int|≥ 0, in relay time. In `playing`, the moment playback runs from `positionMs`. Clients ignore it in other phases.|
 |`rate`|number|`minRate` ≤ rate ≤ `maxRate`|
 |`control`|string|`host` or `everyone`|
+|`mediaControl`|string|`host` or `everyone`, as §11.3 says|
 |`locked`|boolean||
 |`waitingOn`|array of strings|peer IDs the barrier waits for, in join order, and empty except in `waiting`|
 |`autoplay`|boolean|false from a `setMedia` with `autoplay` false until the room leaves `waiting` or gets a `play`, and true otherwise, as §12.6 says|
@@ -875,6 +886,7 @@ A new room starts with these values:
 |`atMs`|the relay time of creation|
 |`rate`|1|
 |`control`|`host`|
+|`mediaControl`|`host`|
 |`locked`|false|
 |`waitingOn`|empty|
 |`autoplay`|true|
@@ -973,14 +985,19 @@ A participant is in one of three states:
 
 ### 11.3 Host and controllers
 
-A room always has exactly one host, and the creator is the first. The host-only commands are `setMedia`, `clearMedia`, `setControl`, `transferHost`, `kick`, `lock` and `end`.
+A room always has exactly one host, and the creator is the first. The host-only commands are `setControl`, `setMediaControl`, `transferHost`, `kick`, `lock` and `end`.
 
 Controllers may send `play`, `pause`, `seek` and `rate`. The room's `control` decides who is a controller:
 
 - With `control` `host`, the host is the only controller.
 - With `control` `everyone`, every participant is a controller.
 
-These four commands from a non-controller, and host-only commands from anyone but the host, get `forbidden`.
+Media setters may send `setMedia` and `clearMedia`. The room's `mediaControl` decides who is a media setter, independently of `control`:
+
+- With `mediaControl` `host`, the host is the only media setter.
+- With `mediaControl` `everyone`, every participant is a media setter.
+
+The four controller commands from a non-controller, `setMedia` and `clearMedia` from a participant that is not a media setter, and host-only commands from anyone but the host get `forbidden`.
 
 ### 11.4 Host absence and promotion
 
@@ -1184,7 +1201,7 @@ The end-of-media timer fires at `atMs + ceil((durationMs − positionMs) / rate)
 
 If the timer is scheduled while `P(now)` is already `durationMs`, the room ends at once, in the same event. That event publishes one snapshot: `paused` at `durationMs`, with the action `ended`.
 
-The relay never advances to other media. The host's app decides what plays next, and sets it with `setMedia`.
+The relay never advances to other media. An app decides what plays next, and sets it with `setMedia`. A client SHOULD advance on its own only while it is the host, so that the end of media brings one `setMedia` even when every participant is a media setter.
 
 A `play` at the end enters waiting, and the event that releases it pauses the room at the end again. So to play again, the host seeks first.
 
@@ -1290,7 +1307,7 @@ The state holds these fields:
 
 |for each|fields|
 |---|---|
-|room|the code, `rev`, `epoch`, media, position (`P` at writing), `rate`, `control`, `locked`, wall-clock creation time and peer-ID sequence|
+|room|the code, `rev`, `epoch`, media, position (`P` at writing), `rate`, `control`, `mediaControl`, `locked`, wall-clock creation time and peer-ID sequence|
 |participant|the peer ID, the SHA-256 hash of the token, `name`, `client`, join order, host flag, `match` and `offsetMs`|
 
 The relay MUST NOT persist tokens, client IPs, `rttMs`, actions, exclusions or timers. Deleted rooms leave the state within 5 s. The state is readable by the relay's user only.
@@ -1410,7 +1427,7 @@ These are the codes that the `error` message of §8.5 carries.
 |`room_not_found`|`join`|no room with this code, and the relay made none: the `join` lacks `create`, or the relay doesn't make codes like this one|§7.2|
 |`room_full`|`join`|`maxParticipants` reached|§7.2|
 |`room_locked`|`join`|the room is locked|§7.2|
-|`forbidden`|controller and host-only commands|the sender lacks the role|§11.3|
+|`forbidden`|controller, media setter and host-only commands|the sender lacks the role|§11.3|
 |`not_in_room`|room commands|the connection is outside a room|§6.2|
 |`already_in_room`|`create`, `join`, `resume`|the connection is a member|§6.2|
 |`resume_failed`|`resume`|unknown room or participant, or wrong token|§7.3|

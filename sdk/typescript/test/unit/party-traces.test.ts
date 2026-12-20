@@ -456,6 +456,9 @@ class Run {
         case "setControl":
           party.setControl(s.mode);
           break;
+        case "setMediaControl":
+          party.setMediaControl(s.mode);
+          break;
         case "lock":
           party.lock(s.locked);
           break;
@@ -536,6 +539,7 @@ function projectState(party: WatchParty<string>, fields: string[]): Json {
     endReason: () => state.endReason,
     isHost: () => state.isHost,
     canControl: () => state.canControl,
+    canSetMedia: () => state.canSetMedia,
     roomPositionMs: () => party.roomPositionMs(),
   };
   return Object.fromEntries(fields.map((f) => [f, all[f]!()]));

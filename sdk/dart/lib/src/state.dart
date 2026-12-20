@@ -139,6 +139,11 @@ final class PartyState<T> {
   /// That holds for the host, and for any participant while control is `everyone`.
   bool get canControl => isHost || (me != null && room?.control == Control.everyone);
 
+  /// Whether this party may set and clear the media.
+  ///
+  /// That holds for the host, and for any participant while media control is `everyone`.
+  bool get canSetMedia => isHost || (me != null && room?.mediaControl == Control.everyone);
+
   @override
   bool operator ==(Object other) =>
       other is PartyState<T> &&

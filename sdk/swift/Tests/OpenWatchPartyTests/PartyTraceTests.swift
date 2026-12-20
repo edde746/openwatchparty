@@ -317,6 +317,12 @@ private final class TraceRun {
                     return
                 }
                 try party.setControl(mode)
+            case "setMediaControl":
+                guard let mode = s["mode"]?.string.flatMap(Control.init(rawValue:)) else {
+                    Issue.record("no media control mode in \(JSONValue(.object(s, unpaired: false)))")
+                    return
+                }
+                try party.setMediaControl(mode)
             case "lock": try party.lock(s["locked"]?.bool ?? false)
             case "kick": try party.kick(s["peerId"]?.string ?? "")
             case "transferHost": try party.transferHost(s["peerId"]?.string ?? "")
@@ -499,6 +505,7 @@ private final class TraceRun {
         case "endReason": return state.endReason.map { .string("\($0)") } ?? .null
         case "isHost": return .bool(state.isHost)
         case "canControl": return .bool(state.canControl)
+        case "canSetMedia": return .bool(state.canSetMedia)
         case "roomPositionMs": return int(party.roomPositionMs())
         default:
             Issue.record("unknown state field \(field)")

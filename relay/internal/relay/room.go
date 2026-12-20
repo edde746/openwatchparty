@@ -129,6 +129,7 @@ type Room struct {
 	atMs            int64
 	rate            float64
 	control         string
+	mediaControl    string
 	locked          bool
 	waitingOn       []*participant
 	autoplay        bool           // false only while a wait started by setMedia with autoplay false holds (SPEC.md §12.6); not persisted
@@ -152,7 +153,7 @@ type Room struct {
 
 func newRoom(s *Server, code string, now int64) *Room {
 	return &Room{srv: s, code: code, createdAt: time.Now(), phase: phaseIdle, rate: 1, control: controlHost,
-		autoplay: true, atMs: now, lastSeekAt: math.MinInt64 / 2}
+		mediaControl: controlHost, autoplay: true, atMs: now, lastSeekAt: math.MinInt64 / 2}
 }
 
 // set assigns a snapshot field and marks the room dirty if the value changed.
@@ -251,7 +252,7 @@ func (r *Room) broadcast(msg []byte) {
 func (r *Room) snapshot() *snapshot {
 	s := &snapshot{
 		Rev: r.rev, Code: r.code, Epoch: r.epoch, HoldRev: r.holdRev, Phase: r.phase, PositionMs: r.positionMs,
-		AtMs: r.atMs, Rate: r.rate, Control: r.control, Locked: r.locked,
+		AtMs: r.atMs, Rate: r.rate, Control: r.control, MediaControl: r.mediaControl, Locked: r.locked,
 		WaitingOn: make([]string, len(r.waitingOn)), Autoplay: r.autoplay,
 		Participants: make([]participantView, len(r.participants)),
 	}
@@ -446,6 +447,11 @@ func (r *Room) apply(p *participant, cmd *command, now int64) *relayError {
 			return invalid("the room has no media")
 		}
 		r.playback(p, cmd, now)
+	case "setMedia", "clearMedia":
+		if p != r.host && r.mediaControl != controlEveryone {
+			return &relayError{errForbidden, "only a media setter may send " + cmd.typ}
+		}
+		return r.hostCommand(p, cmd, now)
 	default:
 		if p != r.host {
 			return &relayError{errForbidden, "only the host may send " + cmd.typ}
@@ -549,6 +555,8 @@ func (r *Room) hostCommand(p *participant, cmd *command, now int64) *relayError 
 		r.act("media", p.peerID)
 	case "setControl":
 		set(r, &r.control, cmd.mode)
+	case "setMediaControl":
+		set(r, &r.mediaControl, cmd.mode)
 	case "lock":
 		set(r, &r.locked, cmd.locked)
 	case "transferHost", "kick":

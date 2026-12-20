@@ -110,6 +110,7 @@ class WireTest {
             """{"type":"setMedia","media":{"kind":"movie","title":"Heat","durationMs":1000},"positionMs":0,"autoplay":false}""",
             Out.setMedia(Media(MediaKind.MOVIE, "Heat", durationMs = 1_000).toJson(), 0, autoplay = false),
         )
+        assertEquals("""{"type":"setMediaControl","mode":"everyone"}""", Out.setMediaControl(Control.EVERYONE))
         assertEquals("""{"type":"ping","id":1}""", Out.ping(1))
     }
 
