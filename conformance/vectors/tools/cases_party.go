@@ -213,6 +213,7 @@ type snap struct {
 	Control      string   `json:"control"`
 	Locked       bool     `json:"locked"`
 	WaitingOn    []string `json:"waitingOn"`
+	Autoplay     *bool    `json:"autoplay,omitempty"` // nil as from a relay that predates it (SPEC.md §9.1)
 	Participants []peer   `json:"participants"`
 	// Action and Media are a `room` message's own members (SPEC.md §8.2): absent unless set.
 	Action obj `json:"action,omitempty"`
@@ -258,6 +259,12 @@ func (s snap) held(st obj) obj {
 		return st
 	}
 	return append(slices.Clone(st), kv{"holdRev", *s.HoldRev})
+}
+
+// autoplaying is s with autoplay a (SPEC.md §7.10, §12.6).
+func (s snap) autoplaying(a bool) snap {
+	s.Autoplay = &a
+	return s
 }
 
 // withPeer is s with participant i replaced by p; s itself is unchanged.

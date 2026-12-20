@@ -276,13 +276,15 @@ Only the host may use these.
 
 | Member | What it does |
 |---|---|
-| `fun setMedia(media: Media, ref: T, positionMs: Long = 0)` | Shares a title, with `ref` for your own file of it. |
+| `fun setMedia(media: Media, ref: T, positionMs: Long = 0, autoplay: Boolean = true)` | Shares a title, with `ref` for your own file of it. |
 | `fun clearMedia()` | Stops the media. |
 | `fun setControl(mode: Control)` | Sets who may play, pause, seek and set the rate. |
 | `fun transferHost(peerId: String)` | Makes another participant the host. |
 | `fun kick(peerId: String)` | Removes a participant from the room. |
 | `fun lock(locked: Boolean)` | Refuses or allows new joins. |
 | `fun end()` | Ends the room for everyone. |
+
+With `autoplay = false`, the room loads the title and then pauses instead of playing. While it waits, `room.autoplay` is false.
 
 The SDK copies what the app passes in, and it publishes read-only collections.
 

@@ -44,7 +44,7 @@ function int(v: unknown, min = -Number.MAX_SAFE_INTEGER, max = Number.MAX_SAFE_I
  */
 function parseRoom(v: unknown): Room | null {
   if (!isObject(v)) return null;
-  const { rev, code, epoch, holdRev, phase, positionMs, atMs, rate, control, locked, waitingOn, participants } = v;
+  const { rev, code, epoch, holdRev, phase, positionMs, atMs, rate, control, locked, waitingOn, autoplay, participants } = v;
   if (
     !int(rev, 1) ||
     typeof code !== "string" ||
@@ -60,7 +60,9 @@ function parseRoom(v: unknown): Room | null {
     typeof locked !== "boolean" ||
     !Array.isArray(waitingOn) ||
     !Array.isArray(participants) ||
-    participants.length === 0
+    participants.length === 0 ||
+    (autoplay !== undefined && typeof autoplay !== "boolean") ||
+    (autoplay === false && phase !== "waiting")
   ) {
     return null;
   }
@@ -90,6 +92,7 @@ function parseRoom(v: unknown): Room | null {
     locked,
     waitingOn: [...waiting],
     participants: list,
+    autoplay: autoplay ?? true,
   });
 }
 

@@ -1425,6 +1425,9 @@ public class WatchParty<T> internal constructor(
      *
      * The room starts at [positionMs] of the host's own file. [ref] is the app's value that reopens that file.
      *
+     * With [autoplay] false, the room loads [media] and then pauses at [positionMs] instead of playing once everyone
+     * is ready (SPEC.md §7.10).
+     *
      * Whenever the room plays [media], also after this party hands over host, `state.choice` is a candidate with the
      * id `""`, [ref] and the descriptor's duration (SDK.md §9.1). The app opens it like any choice. A player already
      * attached with [ref] binds without reopening.
@@ -1434,7 +1437,7 @@ public class WatchParty<T> internal constructor(
      * One `setMedia` is in flight at a time: a call before the relay answered the last one waits, and the latest such
      * call goes out once it is answered (SDK.md §10.2).
      */
-    public fun setMedia(media: Media, ref: T, positionMs: Long = 0) {
+    public fun setMedia(media: Media, ref: T, positionMs: Long = 0, autoplay: Boolean = true) {
         requireMember()
         requireHost()
         val shared = ownCopy(media)
@@ -1442,7 +1445,7 @@ public class WatchParty<T> internal constructor(
         if (positionMs !in 0..Owp.MAX_INT) throw PartyException(PartyException.INVALID_MESSAGE, "positionMs is negative or beyond 2^53 − 1")
         val call = SetMediaCall(
             OwnMedia(shared, Candidate(id = "", ref = ref, durationMs = shared.durationMs)),
-            Out.setMedia(shared.toJson(), positionMs),
+            Out.setMedia(shared.toJson(), positionMs, autoplay),
         )
         // One `setMedia` is in flight at a time: a further call waits for its answer (SDK.md §10.2).
         if (pendingSetMedia != null) {

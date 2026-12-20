@@ -1004,6 +1004,48 @@ func partyFollowTraces() []Case {
 		add(tr)
 	}
 
+	// SPEC.md §7.6, §7.10, §12.6, SDK.md §8, §11, §12, §16.6: a room without autoplay reads as true. setMedia with
+	// autoplay false sends it, and the room waits with autoplay false. Ann's ready releases it to paused with autoplay
+	// true and no action, and the step keeps p1 paused past the start delay. The same room saying autoplay false while
+	// paused fails the snapshot check and is dropped. Her play sends play; she is still ready, so the relay releases at
+	// once, and the play timer plays p1 at atMs.
+	{
+		tr := newTrace("setMedia with autoplay false sends it; the room it releases to paused holds the player until a play", setup())
+		room := tr.hostJoined()
+		tr.do(player("p1", "positionMs", 0, "paused", true, "durationMs", heatMs, "canSetRate", true), out{})
+		tr.do(call("attachPlayer", "player", "p1", "ref", "heat"), out{})
+		tr.do(advance(1000), out{State: state("autoplay", true)})
+		tr.do(call("setMedia", "media", heat(), "ref", "heat", "autoplay", false), out{
+			Send: objs(o("type", "setMedia", "media", heat(), "positionMs", 0, "autoplay", false)),
+		})
+		tr.do(advance(250), out{})
+		room.Rev, room.Epoch, room.Phase, room.AtMs = 2, 1, "waiting", tr.relayNow()
+		room.WaitingOn = []string{"ann"}
+		room = room.autoplaying(false)
+		tr.do(recv(room.withMedia(heat()).acted("media", "ann").msg()), out{
+			Command: objs(cmd("p1", "setRate", "rate", 1)),
+			Event:   objs(evAction("media", "ann", true, 2)),
+			Send:    objs(tr.status(1, "ready", matchOf("matched", 0))),
+			State:   state("room", 2, "player", "ready", "autoplay", false),
+		})
+		room = followAnnAs(room, "ready", matchOf("matched", 0))
+		room.Rev, room.Phase = 3, "paused"
+		room.WaitingOn = []string{}
+		tr.do(o("recv", room.msg(), "malformed", true), out{State: state("room", 2, "autoplay", false)})
+		room = room.autoplaying(true)
+		tr.do(recv(room.msg()), out{State: state("room", 3, "player", "ready", "autoplay", true)})
+		tr.do(advance(5000), out{})
+		tr.do(call("play"), out{Send: objs(o("type", "play"))})
+		room = followAction(room, 4, "playing", 0, tr.relayNow()+750)
+		tr.do(recv(room.acted("play", "ann").msg()), out{
+			Event: objs(evAction("play", "ann", true, 4)),
+			State: state("room", 4),
+		})
+		tr.do(advance(749), out{})
+		tr.do(advance(1), out{Command: objs(cmd("p1", "play"))})
+		add(tr)
+	}
+
 	// SDK.md §12, §11.2: a new command replaces the hold: setRate 250 ms after pause sets the bound adapter's rate
 	// and holds until 2000 ms after itself, not after the pause; the step then catches up 2250 ms with the room's rate
 	// back from the applied 1.5.

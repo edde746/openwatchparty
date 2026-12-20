@@ -657,22 +657,23 @@ func partyResumeTraces() []Case {
 		add(tr)
 	}
 
-	// SDK.md §9.1, §10.2, §10.3, §12, §14: a setMedia called while one is in flight sends nothing and waits. Heat's
-	// epoch answers the one in flight: it is own media by the descriptor in flight, and then Ronin goes out, before
-	// the status the snapshot triggers. Ronin is lost on a drop; the same-epoch joined lists the party as host, so it
-	// goes again right after the status. Its epoch is own media under its ref and binds p1, attached with "ronin".
+	// SDK.md §9.1, §10.2, §10.3, §12, §14: a setMedia called while one is in flight sends nothing and waits with its
+	// autoplay. Heat's epoch answers the one in flight: it is own media by the descriptor in flight, and then Ronin
+	// goes out with autoplay false, before the status the snapshot triggers. Ronin is lost on a drop; the same-epoch
+	// joined lists the party as host, so it goes again, autoplay included, right after the status. Its epoch, waiting
+	// with autoplay false, is own media under its ref and binds p1, attached with "ronin".
 	{
 		s := setup()
 		s.Random = []float64{0}
-		tr := newTrace("a setMedia called while one is in flight goes out once that is answered, and again after a same-epoch resume", s)
+		tr := newTrace("a setMedia called while one is in flight goes out with its autoplay once that is answered, and again after a same-epoch resume", s)
 		room := tr.hostJoined()
 		tr.do(player("p1", "positionMs", 0, "paused", true, "durationMs", rsRonin().DurationMs, "canSetRate", true), out{})
 		tr.do(call("attachPlayer", "player", "p1", "ref", "ronin"), out{})
 		tr.do(advance(1000), out{})
 		heatMsg := o("type", "setMedia", "media", heat(), "positionMs", 0)
-		roninMsg := o("type", "setMedia", "media", rsRonin(), "positionMs", 0)
+		roninMsg := o("type", "setMedia", "media", rsRonin(), "positionMs", 0, "autoplay", false)
 		tr.do(call("setMedia", "media", heat(), "ref", "heat"), out{Send: objs(heatMsg)})
-		tr.do(call("setMedia", "media", rsRonin(), "ref", "ronin"), out{})
+		tr.do(call("setMedia", "media", rsRonin(), "ref", "ronin", "autoplay", false), out{})
 		room.Rev, room.Epoch, room.Phase, room.AtMs, room.WaitingOn = 2, 1, "waiting", tr.relayNow(), []string{"ann"}
 		tr.do(recv(room.withMedia(heat()).acted("media", "ann").msg()), out{
 			Event: objs(evAction("media", "ann", true, 2)),
@@ -689,7 +690,7 @@ func partyResumeTraces() []Case {
 			State: state("connection", "connected", "room", 3, "choice", choice("", "heat"), "player", "loading"),
 		})
 		back.Rev, back.Epoch, back.Phase, back.AtMs, back.WaitingOn = 4, 2, "waiting", tr.relayNow(), []string{"ann"}
-		tr.do(recv(back.withMedia(rsRonin()).acted("media", "ann").msg()), out{
+		tr.do(recv(back.withMedia(rsRonin()).autoplaying(false).acted("media", "ann").msg()), out{
 			Event:   objs(evAction("media", "ann", true, 4)),
 			Command: objs(cmd("p1", "setRate", "rate", 1)),
 			Send:    objs(tr.status(2, "ready", matchOf("matched", 0))),

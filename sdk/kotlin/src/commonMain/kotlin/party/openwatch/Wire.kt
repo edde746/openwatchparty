@@ -53,9 +53,11 @@ internal object Out {
 
     fun rate(rate: Double) = message("rate") { put("rate", rate) }
 
-    fun setMedia(media: JsonObject, positionMs: Long) = message("setMedia") {
+    fun setMedia(media: JsonObject, positionMs: Long, autoplay: Boolean = true) = message("setMedia") {
         put("media", media)
         put("positionMs", positionMs)
+        // Sent only when false, so a default call keeps its bytes.
+        if (!autoplay) put("autoplay", false)
     }
 
     fun clearMedia() = message("clearMedia")

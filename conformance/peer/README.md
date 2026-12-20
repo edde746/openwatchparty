@@ -80,7 +80,7 @@ Command steps act on the media, the player, playback or the room. The other step
 
 | Step | What it does |
 |---|---|
-| `media JSON\|@FILE [MS]` | As host, shares a descriptor ([SPEC.md](../../spec/SPEC.md) §10) from position MS, by default 0. |
+| `media JSON\|@FILE [MS] [paused]` | As host, shares a descriptor ([SPEC.md](../../spec/SPEC.md) §10) from position MS, by default 0. With `paused`, the room loads it and then pauses instead of playing. |
 | `file MS\|none` | Changes the file this peer finds. |
 | `accept` / `decline` | Waits for the mismatch prompt, then answers it. |
 | `attach` / `detach` | Attaches or detaches the simulated player, which is attached by default. |

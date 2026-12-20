@@ -246,7 +246,7 @@ A call step is `{"call": api, "id"?, …args}`. These are the calls, with their 
 | Area | Calls |
 |---|---|
 | Room | `create`, `join{code,create?}`, `leave`, `end`, `close` |
-| Media | `setMedia{media,ref,positionMs?}`, `clearMedia` |
+| Media | `setMedia{media,ref,positionMs?,autoplay?}`, `clearMedia` |
 | Playback | `play`, `pause`, `seek{ms}`, `setRate{rate}`, `setOffset{ms}` |
 | Host | `setControl{mode}`, `lock{locked}`, `kick{peerId}`, `transferHost{peerId}` |
 | Matching | `choose{candidate}`, `acceptMismatch`, `declineMismatch`, `resolveAgain` |
@@ -342,6 +342,7 @@ In `done`, `value` is `create`'s code, or `choose`'s or `refresh`'s boolean. `er
 |---|---|
 | `connection`, `peerId`, `offsetMs`, `player`, `endReason`, `isHost`, `canControl` | Its value. |
 | `room` | `rev`, or null. |
+| `autoplay` | `room.autoplay`, or null without a room. |
 | `media` | `title`, or null. |
 | `match` | `{state, deltaMs?}`, or null. |
 | `choice` | `{id, ref}`, or null. |

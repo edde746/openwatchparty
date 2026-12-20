@@ -64,6 +64,10 @@
       },
       "uniqueItems": true
     },
+    "autoplay": {
+      "description": "SPEC.md §9.1: false while a wait set up by setMedia with autoplay false holds, and true otherwise. A relay that predates it omits it.",
+      "type": "boolean"
+    },
     "participants": {
       "type": "array",
       "minItems": 1,
@@ -158,6 +162,27 @@
         "properties": {
           "waitingOn": {
             "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "phase"
+        ],
+        "properties": {
+          "phase": {
+            "not": {
+              "const": "waiting"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "autoplay": {
+            "const": true
           }
         }
       }

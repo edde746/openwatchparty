@@ -10,11 +10,12 @@ import { REPO } from "../paths.ts";
 const EXAMPLES = `${REPO}spec/examples/`;
 
 // Every descriptor example of spec/examples/, alone or as the `media` of a setMedia. Examples that break a rule of the
-// JSON text (duplicate keys, invalid UTF-8) are left out: a parsed object can't carry those faults.
+// JSON text (duplicate keys, invalid UTF-8) are left out: a parsed object can't carry those faults. So are setMedia
+// examples whose fault is outside the descriptor (autoplay).
 function descriptors(dir: "valid" | "invalid"): [string, unknown][] {
   const out: [string, unknown][] = [];
   for (const f of readdirSync(EXAMPLES + dir)) {
-    if (!/^(descriptor|setMedia)\./.test(f) || /duplicate|invalid-utf8/.test(f)) continue;
+    if (!/^(descriptor|setMedia)\./.test(f) || /duplicate|invalid-utf8|autoplay/.test(f)) continue;
     const doc = JSON.parse(readFileSync(`${EXAMPLES}${dir}/${f}`, "utf8"));
     if (f.startsWith("descriptor.")) out.push([f, doc]);
     else if ("media" in doc) out.push([f, doc.media]);

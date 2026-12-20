@@ -269,13 +269,15 @@ Only the host may use these.
 
 | Member | What it does |
 |---|---|
-| `setMedia(Media media, T ref, {int positionMs = 0})` | Shares a title, with `ref` for your own file of it. |
+| `setMedia(Media media, T ref, {int positionMs = 0, bool autoplay = true})` | Shares a title, with `ref` for your own file of it. |
 | `clearMedia()` | Stops the media. |
 | `setControl(Control mode)` | Sets who may play, pause, seek and set the rate. |
 | `transferHost(String peerId)` | Makes another participant the host. |
 | `kick(String peerId)` | Removes a participant from the room. |
 | `lock(bool locked)` | Refuses or allows new joins. |
 | `end()` | Ends the room for everyone. |
+
+To start the new media paused, pass `autoplay: false`. The room loads it and pauses once everyone is ready. While it waits, `room.autoplay` is false, and a `play()` makes it play as usual.
 
 Members shown without a return type return `void`. The SDK copies what your app passes in, and it publishes unmodifiable collections.
 

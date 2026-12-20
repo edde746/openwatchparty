@@ -298,7 +298,9 @@ private final class TraceRun {
                     return
                 }
                 guard let positionMs = s["positionMs"] == nil ? 0 : int64("positionMs") else { return }
-                try party.setMedia(media, ref: s["ref"]?.string ?? "", positionMs: positionMs)
+                try party.setMedia(
+                    media, ref: s["ref"]?.string ?? "", positionMs: positionMs, autoplay: s["autoplay"]?.bool ?? true
+                )
             case "clearMedia": try party.clearMedia()
             case "play": try party.play()
             case "pause": try party.pause()
@@ -483,6 +485,7 @@ private final class TraceRun {
         case "connection": return .string("\(state.connection)")
         case "peerId": return state.peerId.map { .string($0) } ?? .null
         case "room": return int(state.room?.rev)
+        case "autoplay": return state.room.map { .bool($0.autoplay) } ?? .null
         case "media": return state.media.map { .string($0.title) } ?? .null
         case "match":
             guard let m = state.match else { return .null }

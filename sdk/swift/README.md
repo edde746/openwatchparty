@@ -183,13 +183,15 @@ Only the host may use these.
 
 | Member | What it does |
 |---|---|
-| `setMedia(_:ref:positionMs:) throws` | Shares a title, with `ref` for your own file of it. |
+| `setMedia(_:ref:positionMs:autoplay:) throws` | Shares a title, with `ref` for your own file of it. |
 | `clearMedia() throws` | Stops the media. |
 | `setControl(_:) throws` | Sets who may play, pause, seek and set the rate. |
 | `transferHost(_:) throws` | Makes another participant the host. |
 | `kick(_:) throws` | Removes a participant from the room. |
 | `lock(_:) throws` | Refuses or allows new joins. |
 | `end() throws` | Ends the room for everyone. |
+
+To start the title paused, pass `autoplay: false` to `setMedia`. The room loads it and pauses once everyone is ready. While it waits, `room.autoplay` is false, and `play()` makes it play as usual.
 
 ### Party state
 

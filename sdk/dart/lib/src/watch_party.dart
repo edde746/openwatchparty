@@ -1481,6 +1481,8 @@ final class WatchParty<T> {
 
   /// Plays [media] in the room from [positionMs] of the host's own file.
   ///
+  /// With [autoplay] false, the room loads [media] and then pauses instead of playing once everyone is ready.
+  ///
   /// Only the host may call this. [ref] is the app's value that reopens that file.
   ///
   /// While the room plays [media], [PartyState.choice] is a candidate with id `""`, this [ref] and the media's
@@ -1494,7 +1496,7 @@ final class WatchParty<T> {
   /// dropped connection is sent again once the party resumes, as long as the party is still host. One `setMedia` is
   /// in flight at a time: a call before the relay answered the last one waits, and the latest such call goes out once
   /// it is answered.
-  void setMedia(Media media, T ref, {int positionMs = 0}) {
+  void setMedia(Media media, T ref, {int positionMs = 0, bool autoplay = true}) {
     _checkHost();
     final problem = checkMedia(media);
     if (problem != null) throw PartyException(ErrorCode.invalidMessage, problem);
@@ -1502,7 +1504,16 @@ final class WatchParty<T> {
       throw const PartyException(ErrorCode.invalidMessage, 'positionMs must be an int of at least 0');
     }
     final own = copyMedia(media);
-    final call = (media: own, ref: ref, message: {'type': 'setMedia', 'media': own.toJson(), 'positionMs': positionMs});
+    final call = (
+      media: own,
+      ref: ref,
+      message: {
+        'type': 'setMedia',
+        'media': own.toJson(),
+        'positionMs': positionMs,
+        if (!autoplay) 'autoplay': false,
+      }
+    );
     // One `setMedia` is in flight at a time: a further call waits for its answer (SDK.md §10.2).
     if (_pendingSetMedia != null) {
       _waitingSetMedia = call;

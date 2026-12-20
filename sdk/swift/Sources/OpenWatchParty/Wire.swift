@@ -54,10 +54,11 @@ enum Out {
 
     static func rate(_ rate: Double) -> String { message("rate") { $0.put("rate", rate) } }
 
-    static func setMedia(_ media: Media, positionMs: Int64) -> String {
+    static func setMedia(_ media: Media, positionMs: Int64, autoplay: Bool = true) -> String {
         message("setMedia") {
             $0.putRaw("media", media.wireText)
             $0.put("positionMs", positionMs)
+            if !autoplay { $0.put("autoplay", false) }
         }
     }
 

@@ -362,6 +362,7 @@ func snapshot(m object) bool {
 		required(m, "control", oneOf("host", "everyone")) &&
 		required(m, "locked", isBool) &&
 		required(m, "waitingOn", waitingOn) &&
+		optional(m, "autoplay", isBool) &&
 		required(m, "participants", participants)
 	if !ok {
 		return false
@@ -369,7 +370,7 @@ func snapshot(m object) bool {
 	if pos, _ := intOf(m["positionMs"]); m["phase"] == "idle" && pos != 0 {
 		return false
 	}
-	return m["phase"] == "waiting" || len(m["waitingOn"].([]any)) == 0
+	return m["phase"] == "waiting" || len(m["waitingOn"].([]any)) == 0 && m["autoplay"] != false
 }
 
 // rate: a number from minRate to maxRate (SPEC.md §13.1), fixed in v1.
