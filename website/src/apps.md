@@ -12,7 +12,7 @@ These apps speak Open Watch Party, so their users can watch together in one room
 | [Tortuga](https://usetortuga.app) | Stremio addons | iPhone, iPad, Apple TV, Mac, Android, Android TV, Windows, Linux |
 | [Liquiflux](https://github.com/Foehammer1987/Liquiflux) | Plex | Android, Android TV, Fire TV, Windows |
 | [Plaivo](https://plaivo.app) | Plex, Jellyfin | Mac, Windows |
-| [Płyń](https://plyn.tv/) | Plex | LG TVs, in nightly builds |
+| [Płyń](https://plyn.tv/) | Plex | LG TVs |
 | [Rivulet](https://github.com/l984-451/Rivulet) | Plex, Jellyfin, Emby | iPhone, iPad, Apple TV |
 
 ## Add your app
